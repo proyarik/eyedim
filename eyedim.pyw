@@ -78,7 +78,9 @@ TRANSLATIONS = {
         "menu_panel_test": "Test Display Panel",
         "menu_autostart": "Run at Windows Startup",
         "menu_lang": "Language: English → Русский",
+        "menu_reset_dim": "Reset dimming",
         "menu_exit": "Exit",
+        "dim": "Dim",
         "mode_user": "Mode: User",
         "mode_default": "Mode: Default",
         "window_title": "Eyedim - Display Settings",
@@ -104,7 +106,9 @@ TRANSLATIONS = {
         "menu_panel_test": "Проверка матрицы",
         "menu_autostart": "Запускать при старте Windows",
         "menu_lang": "Язык: Русский → English",
+        "menu_reset_dim": "Сбросить затемнение",
         "menu_exit": "Выход",
+        "dim": "Затемнение",
         "mode_user": "Режим: Пользователь",
         "mode_default": "Режим: По умолчанию",
         "window_title": "Eyedim - Настройки дисплея",
@@ -346,6 +350,14 @@ target = _cfg.get("target")
 if target not in monitor_values:
     target = "all"
 
+dim_all = _clamp(_cfg.get("dim_all", 0), 0)
+_dim_saved = _cfg.get("dim_monitors")
+if not isinstance(_dim_saved, dict):
+    _dim_saved = {}
+dim_values = {}
+for _m in MONITORS:
+    dim_values[_m["key"]] = _clamp(_dim_saved.get(_m["key"], dim_all), 0)
+
 preset_active = False
 preset_snapshot = None
 show_contrast = bool(_cfg.get("show_contrast", False))
@@ -353,14 +365,17 @@ show_contrast = bool(_cfg.get("show_contrast", False))
 def target_values():
     return all_values if target == "all" else monitor_values[target]
 
+def target_dim():
+    return dim_all if target == "all" else dim_values.get(target, 0)
+
 def effective_contrast():
     return current_contrast if show_contrast else 50
 
 def popup_height():
-    base = POPUP_H + HEADER_H
-    return base if show_contrast else base - 24
+    return POPUP_H + HEADER_H + (24 if show_contrast else 0)
 
 current_brightness, current_night_light, current_contrast = target_values()
+current_dim = target_dim()
 
 _orig = _cfg.get("original_brightness")
 _need_orig = _first_run or _cfg.get("clean_exit", True) or not _orig
@@ -405,6 +420,8 @@ def save_config(clean_exit=False):
         "accent_color": accent_color,
         "color_history": color_history,
         "show_contrast": show_contrast,
+        "dim_all": int(dim_all),
+        "dim_monitors": {key: int(val) for key, val in dim_values.items()},
         "original_brightness": dict(original_brightness),
         "clean_exit": clean_exit,
     }
@@ -443,9 +460,11 @@ tray_icon_ref = None
 brightness_slider_ref = None
 night_slider_ref = None
 contrast_slider_ref = None
+dim_slider_ref = None
 brightness_label_ref = None
 night_label_ref = None
 contrast_label_ref = None
+dim_label_ref = None
 
 startup_registry_key = r"Software\Microsoft\Windows\CurrentVersion\Run"
 app_name = "Eyedim"
@@ -527,6 +546,9 @@ def toggle_language(icon, item):
     icon.update_menu()
     ui_call(rebuild_open_windows)
 
+def reset_dim_action(icon, item):
+    ui_call(_reset_dim)
+
 def rebuild_open_windows():
     popup_was_open = popup_window is not None
     about_was_open = about_window is not None
@@ -564,6 +586,8 @@ def update_tray_icon():
         name = (MONITOR_BY_KEY.get(target) or {}).get("name") or ""
         if name:
             title = f"{name} · {title}"
+    if current_dim > 0:
+        title = f"{title} | {t('dim')}: {current_dim}%"
     if title != _tray_last_title:
         tray_icon_ref.title = title
         _tray_last_title = title
@@ -599,12 +623,15 @@ def set_accent_color(new_hex, record_history=True, persist=True):
 def update_popup_labels_and_sliders():
     global brightness_slider_ref, night_slider_ref, contrast_slider_ref
     global brightness_label_ref, night_label_ref, contrast_label_ref
+    global dim_slider_ref, dim_label_ref
     if brightness_slider_ref:
         brightness_slider_ref.set(current_brightness, update_command=False)
     if night_slider_ref:
         night_slider_ref.set(current_night_light, update_command=False)
     if contrast_slider_ref:
         contrast_slider_ref.set(current_contrast, update_command=False)
+    if dim_slider_ref:
+        dim_slider_ref.set(current_dim, update_command=False)
 
     if brightness_label_ref:
         brightness_label_ref.config(text=f"{current_brightness}")
@@ -612,6 +639,8 @@ def update_popup_labels_and_sliders():
         night_label_ref.config(text=f"{current_night_light}")
     if contrast_label_ref:
         contrast_label_ref.config(text=f"{current_contrast}")
+    if dim_label_ref:
+        dim_label_ref.config(text=f"{current_dim}")
     if mode_btn_redraw_ref:
         mode_btn_redraw_ref()
     if palette_btn_redraw_ref:
@@ -1054,13 +1083,14 @@ _monitors_dirty = threading.Event()
 _popup_refresh_ref = None
 
 def refresh_monitors():
-    global MONITORS, MONITOR_BY_KEY, target, monitor_values
-    global current_brightness, current_night_light, current_contrast
+    global MONITORS, MONITOR_BY_KEY, target, monitor_values, dim_values
+    global current_brightness, current_night_light, current_contrast, current_dim
     new = enumerate_monitors()
     if not new:
         return
     _assign_sbc_indices(new)
     old = dict(monitor_values)
+    old_dims = dict(dim_values)
     fresh = {}
     for m in new:
         fresh[m["key"]] = list(old.get(m["key"], all_values))
@@ -1073,15 +1103,18 @@ def refresh_monitors():
     MONITORS = new
     MONITOR_BY_KEY = {m["key"]: m for m in new}
     monitor_values = fresh
+    dim_values = {key: old_dims.get(key, 0) for key in monitor_values}
     target_lost = target != "all" and target not in monitor_values
     if target_lost:
         target = "all"
         current_brightness, current_night_light, current_contrast = target_values()
+        current_dim = target_dim()
     for key in list(desired_values):
         if key not in monitor_values:
             desired_values.pop(key, None)
     for key in monitor_values:
         desired_values.setdefault(key, monitor_values[key][0])
+    ui_call(_rebuild_dim_overlays)
     if _popup_refresh_ref:
         ui_call(_popup_refresh_ref)
         if target_lost:
@@ -1118,6 +1151,11 @@ def schedule_reapply(delays=REAPPLY_DELAYS):
 WM_DISPLAYCHANGE = 0x007E
 WM_POWERBROADCAST = 0x0218
 WM_WTSSESSION_CHANGE = 0x02B1
+WM_HOTKEY = 0x0312
+MOD_ALT = 0x0001
+MOD_CONTROL = 0x0002
+MOD_NOREPEAT = 0x4000
+VK_D = 0x44
 PBT_APMRESUMESUSPEND = 0x0007
 PBT_APMRESUMEAUTOMATIC = 0x0012
 PBT_POWERSETTINGCHANGE = 0x8013
@@ -1172,6 +1210,10 @@ def start_display_watcher():
                     elif msg == WM_WTSSESSION_CHANGE:
                         if wparam in (WTS_SESSION_UNLOCK, WTS_CONSOLE_CONNECT):
                             schedule_reapply()
+                    elif msg == WM_HOTKEY:
+                        if wparam == 1:
+                            ui_call(_reset_dim)
+                            return 0
                 except Exception:
                     pass
                 return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
@@ -1197,6 +1239,14 @@ def start_display_watcher():
             except Exception as e:
                 print(f"Session notification error: {e}")
 
+            try:
+                user32 = ctypes.windll.user32
+                user32.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int,
+                                                  ctypes.c_uint, ctypes.c_uint]
+                user32.RegisterHotKey(hwnd, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_D)
+            except Exception as e:
+                print(f"Hotkey registration error: {e}")
+
             win32gui.PumpMessages()
         except Exception as e:
             print(f"Display watcher error: {e}")
@@ -1204,13 +1254,17 @@ def start_display_watcher():
     threading.Thread(target=run, daemon=True).start()
 
 def _commit_user_mode():
-    global preset_active, preset_snapshot
+    global preset_active, preset_snapshot, dim_all
     if preset_snapshot:
         if target != "all":
             for key, vals in preset_snapshot["monitors"].items():
                 if key != target and key in monitor_values:
                     monitor_values[key] = list(vals)
             all_values[:] = preset_snapshot["all"]
+            for key, val in preset_snapshot.get("dim_monitors", {}).items():
+                if key != target and key in dim_values:
+                    dim_values[key] = val
+            dim_all = preset_snapshot.get("dim_all", dim_all)
     preset_active = False
     preset_snapshot = None
     schedule_save()
@@ -1252,8 +1306,8 @@ def set_contrast(val):
     update_popup_labels_and_sliders()
 
 def toggle_preset():
-    global preset_active, preset_snapshot
-    global current_brightness, current_night_light, current_contrast
+    global preset_active, preset_snapshot, dim_all
+    global current_brightness, current_night_light, current_contrast, current_dim
 
     keys = list(monitor_values) if target == "all" else [target]
     if preset_snapshot is not None:
@@ -1261,25 +1315,35 @@ def toggle_preset():
         for key, vals in preset_snapshot["monitors"].items():
             if key in monitor_values:
                 monitor_values[key] = list(vals)
+        for key, val in preset_snapshot.get("dim_monitors", {}).items():
+            if key in dim_values:
+                dim_values[key] = val
+        dim_all = preset_snapshot.get("dim_all", dim_all)
         preset_snapshot = None
         preset_active = False
     else:
         preset_snapshot = {
             "all": list(all_values),
             "monitors": {key: list(monitor_values[key]) for key in keys},
+            "dim_all": dim_all,
+            "dim_monitors": {key: dim_values.get(key, 0) for key in keys},
         }
         for key in keys:
             monitor_values[key] = list(DEFAULT_PRESET)
+            dim_values[key] = 0
         if target == "all":
             all_values[:] = list(DEFAULT_PRESET)
+            dim_all = 0
         preset_active = True
 
     current_brightness, current_night_light, current_contrast = target_values()
+    current_dim = target_dim()
     update_popup_labels_and_sliders()
     update_tray_icon()
     sync_desired_values()
     enqueue_brightness(None, force=True)
     request_gamma_static()
+    _apply_dim_overlays()
     schedule_save()
 
 _font_cache = {}
@@ -1385,6 +1449,43 @@ def _render_contrast_photo(size=18, color="#444444"):
 def draw_vector_contrast(canvas, x, y, color="#444444"):
     photo = _render_contrast_photo(18, color=color)
     canvas.create_image(x, y, image=photo, anchor="center")
+
+_dim_icon_cache = {}
+
+def _render_dim_photo(size=18, color="#444444"):
+    key = (size, color)
+    if key in _dim_icon_cache:
+        return _dim_icon_cache[key]
+
+    from PIL import ImageFilter, ImageTk
+    scale = 4
+    s = size * scale
+    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    r, g, b = _hex_to_rgb(color)
+    stroke = 2 * scale
+    x0, y0 = 2 * scale, 3 * scale
+    x1, y1 = s - 2 * scale, s - 7 * scale
+    radius = 2 * scale
+    d.rounded_rectangle([x0, y0, x1, y1], radius=radius, outline=(r, g, b, 255),
+                        width=stroke)
+    inset = 2.4 * scale
+    d.rounded_rectangle([x0 + inset, y0 + inset, x1 - inset, y1 - inset],
+                        radius=max(1, int(radius * 0.7)),
+                        fill=(70, 70, 74, 235))
+    cx = s // 2
+    d.line([cx, y1, cx, y1 + 2 * scale], fill=(r, g, b, 255), width=stroke)
+    d.line([cx - 4 * scale, y1 + 2 * scale, cx + 4 * scale, y1 + 2 * scale],
+           fill=(r, g, b, 255), width=stroke)
+
+    final_img = img.resize((size, size), Image.Resampling.LANCZOS).filter(
+        ImageFilter.UnsharpMask(radius=0.6, percent=90, threshold=2))
+    photo = ImageTk.PhotoImage(final_img)
+    _dim_icon_cache[key] = photo
+    return photo
+
+def draw_vector_dim(canvas, x, y):
+    canvas.create_image(x, y, image=_render_dim_photo(18), anchor="center")
 
 def draw_vector_gear(canvas, x, y, color=MOON_COLOR):
     k = 16 / 24.0
@@ -1556,6 +1657,7 @@ def _extract_hex_code(raw_text):
 def close_color_picker():
     global color_picker_window, _picking_color
     _picking_color = False
+    _set_dim_suppressed(False)
     win = color_picker_window
     color_picker_window = None
     if win:
@@ -1574,6 +1676,7 @@ def close_popup():
     global mode_btn_redraw_ref, palette_btn_redraw_ref
     global mini_map_canvas_ref, target_name_ref, target_sub_ref, all_link_ref
     global _popup_refresh_ref, _mini_hover_key
+    global dim_slider_ref, dim_label_ref
     close_color_picker()
     _hide_monitor_outline()
     _mini_hover_key = None
@@ -1582,6 +1685,8 @@ def close_popup():
     target_name_ref = None
     target_sub_ref = None
     all_link_ref = None
+    dim_slider_ref = None
+    dim_label_ref = None
     mode_btn_redraw_ref = None
     palette_btn_redraw_ref = None
     brightness_slider_ref = None
@@ -2025,6 +2130,7 @@ def _show_color_picker_ui():
         if state["sampling"]:
             state["sampling"] = False
             state["wait_release"] = False
+            _set_dim_suppressed(False)
             try:
                 win.attributes("-alpha", 1.0)
             except Exception:
@@ -2083,6 +2189,7 @@ def _show_color_picker_ui():
         state["sample_prev_hex"] = state["hex"]
         state["sampling"] = True
         state["wait_release"] = True
+        _set_dim_suppressed(True)
         draw_eye_btn(True)
         try:
             win.attributes("-alpha", 0.92)
@@ -2336,6 +2443,7 @@ target_name_ref = None
 target_sub_ref = None
 all_link_ref = None
 _mini_hover_key = None
+_link_hover = False
 _monitor_outline_wins = []
 _monitor_outline_key = None
 
@@ -2471,6 +2579,48 @@ def _draw_mini_map(canvas=None, width=None, height=None):
     except Exception:
         pass
 
+def _draw_all_link(canvas=None):
+    c = canvas if canvas is not None else all_link_ref
+    if c is None:
+        return
+    try:
+        c.delete("all")
+        s = _ui_scale()
+        active = (target == "all")
+        col = accent_color if (active or _link_hover) else "#a9aab3"
+        lw = max(1, int(round(2 * s)))
+        cx, cy = 20 * s, 12.5 * s
+        c.create_line(cx - 1.2 * s, cy + 3.0 * s, cx - 4.6 * s, cy + 10.5 * s,
+                      fill=col, width=lw, capstyle="round")
+        c.create_line(cx + 1.2 * s, cy + 3.0 * s, cx + 4.6 * s, cy + 10.5 * s,
+                      fill=col, width=lw, capstyle="round")
+        left = [cx - 1.6 * s, cy,
+                cx - 6.0 * s, cy - 5.0 * s,
+                cx - 10.0 * s, cy - 2.2 * s,
+                cx - 9.2 * s, cy + 3.2 * s,
+                cx - 2.2 * s, cy + 1.2 * s]
+        right = [cx + 1.6 * s, cy,
+                 cx + 6.0 * s, cy - 5.0 * s,
+                 cx + 10.0 * s, cy - 2.2 * s,
+                 cx + 9.2 * s, cy + 3.2 * s,
+                 cx + 2.2 * s, cy + 1.2 * s]
+        c.create_polygon(left, smooth=True, fill=col, outline="")
+        c.create_polygon(right, smooth=True, fill=col, outline="")
+        c.create_oval(cx - 2.4 * s, cy - 2.4 * s, cx + 2.4 * s, cy + 2.4 * s,
+                      fill="#ffffff", outline=col, width=1)
+    except Exception:
+        pass
+
+def _on_link_enter(event):
+    global _link_hover
+    _link_hover = True
+    _draw_all_link()
+
+def _on_link_leave(event):
+    global _link_hover
+    _link_hover = False
+    _draw_all_link()
+
 def _hide_monitor_outline():
     global _monitor_outline_key
     _monitor_outline_key = None
@@ -2554,39 +2704,159 @@ def _on_map_click(event):
     _set_target("all" if key == target else key)
 
 def _refresh_target_ui():
+    show_text = (target != "all")
     if target_name_ref is not None:
         try:
             target_name_ref.config(text=_target_name())
+            if show_text:
+                target_name_ref.pack(anchor="w")
+            else:
+                target_name_ref.pack_forget()
         except Exception:
             pass
     if target_sub_ref is not None:
         try:
             target_sub_ref.config(text=_target_subtitle())
-        except Exception:
-            pass
-    if all_link_ref is not None:
-        try:
-            if target == "all":
-                all_link_ref.pack_forget()
+            if show_text:
+                target_sub_ref.pack(anchor="w")
             else:
-                all_link_ref.pack(side="right")
+                target_sub_ref.pack_forget()
         except Exception:
             pass
+    _draw_all_link()
     _draw_mini_map()
 
 def _set_target(new_target):
     global target, current_brightness, current_night_light, current_contrast
-    global preset_active, preset_snapshot
+    global preset_active, preset_snapshot, current_dim
     if new_target != "all" and new_target not in monitor_values:
         new_target = "all"
     target = new_target
     preset_active = False
     preset_snapshot = None
     current_brightness, current_night_light, current_contrast = target_values()
+    current_dim = target_dim()
     update_popup_labels_and_sliders()
     _refresh_target_ui()
     update_tray_icon()
     schedule_save()
+
+_dim_windows = {}
+_dim_suppressed = False
+
+def _dim_alpha(pct):
+    try:
+        p = max(0.0, min(100.0, float(pct)))
+    except Exception:
+        p = 0.0
+    return 0.0 if p <= 0.0 else min(0.995, p / 100.0 * 0.995)
+
+def _create_dim_window(m):
+    w = tk.Toplevel(root_window)
+    l, t, r, b = m["rect"]
+    w.overrideredirect(True)
+    w.configure(bg="black")
+    w.geometry(f"{r - l}x{b - t}+{l}+{t}")
+    w.attributes("-topmost", True)
+    w.attributes("-alpha", 0.0)
+    w.update_idletasks()
+    hwnd = w.winfo_id()
+    GWL_EXSTYLE = -20
+    WS_EX_LAYERED = 0x00080000
+    WS_EX_TRANSPARENT = 0x00000020
+    WS_EX_TOOLWINDOW = 0x00000080
+    WS_EX_NOACTIVATE = 0x08000000
+    try:
+        ex = ctypes.windll.user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+        ctypes.windll.user32.SetWindowLongW(
+            hwnd, GWL_EXSTYLE,
+            ex | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
+        ctypes.windll.user32.SetWindowPos(
+            hwnd, -1, 0, 0, 0, 0, 0x0002 | 0x0001 | 0x0010)
+    except Exception:
+        pass
+    return w
+
+def _raise_popup_above_dim():
+    if popup_window is not None:
+        try:
+            hwnd = ctypes.windll.user32.GetParent(popup_window.winfo_id())
+            if not hwnd:
+                hwnd = popup_window.winfo_id()
+            ctypes.windll.user32.SetWindowPos(
+                hwnd, -1, 0, 0, 0, 0, 0x0002 | 0x0001 | 0x0010)
+        except Exception:
+            pass
+
+def _apply_dim_overlays():
+    for m in MONITORS:
+        w = _dim_windows.get(m["key"])
+        if w is None:
+            continue
+        pct = 0 if _dim_suppressed else dim_values.get(m["key"], 0)
+        try:
+            w.attributes("-alpha", _dim_alpha(pct))
+        except Exception:
+            pass
+
+def _rebuild_dim_overlays():
+    keys = {m["key"] for m in MONITORS}
+    for k in list(_dim_windows):
+        if k not in keys:
+            w = _dim_windows.pop(k)
+            try:
+                w.destroy()
+            except Exception:
+                pass
+    for m in MONITORS:
+        l, t, r, b = m["rect"]
+        w = _dim_windows.get(m["key"])
+        if w is not None and w.winfo_exists():
+            try:
+                w.geometry(f"{r - l}x{b - t}+{l}+{t}")
+            except Exception:
+                pass
+            continue
+        try:
+            _dim_windows[m["key"]] = _create_dim_window(m)
+        except Exception:
+            pass
+    _apply_dim_overlays()
+    _raise_popup_above_dim()
+
+def _set_dim_suppressed(flag):
+    global _dim_suppressed
+    _dim_suppressed = bool(flag)
+    _apply_dim_overlays()
+
+def _reset_dim():
+    global dim_all, current_dim
+    dim_all = 0
+    for k in list(dim_values):
+        dim_values[k] = 0
+    current_dim = 0
+    _apply_dim_overlays()
+    update_popup_labels_and_sliders()
+    update_tray_icon()
+    schedule_save()
+
+def _write_target_dim(val):
+    global dim_all
+    if target == "all":
+        dim_all = val
+        for k in list(dim_values):
+            dim_values[k] = val
+    elif target in dim_values:
+        dim_values[target] = val
+
+def set_dim(val):
+    global current_dim
+    current_dim = max(0, min(100, int(val)))
+    _write_target_dim(current_dim)
+    _commit_user_mode()
+    _apply_dim_overlays()
+    update_tray_icon()
+    update_popup_labels_and_sliders()
 
 def _popup_key(event):
     if event.keysym == "Escape":
@@ -2611,6 +2881,7 @@ def _show_popup_ui():
     global mode_btn_redraw_ref, palette_btn_redraw_ref
     global mini_map_canvas_ref, target_name_ref, target_sub_ref, all_link_ref
     global _popup_refresh_ref
+    global dim_slider_ref, dim_label_ref
     if popup_window is not None:
         close_popup()
         return
@@ -2671,9 +2942,12 @@ def _show_popup_ui():
                               bg=PANEL_BG, anchor="w", justify="left")
     target_sub_ref.pack(anchor="w")
 
-    all_link_ref = tk.Label(head, text="Все", font=("Segoe UI", 7),
-                            fg="#6b6b70", bg=PANEL_BG, cursor="hand2")
+    all_link_ref = tk.Canvas(head, width=int(40 * scale), height=int(28 * scale),
+                             bg=PANEL_BG, highlightthickness=0, cursor="hand2")
+    all_link_ref.pack(side="right")
     all_link_ref.bind("<Button-1>", lambda e: _set_target("all"))
+    all_link_ref.bind("<Enter>", _on_link_enter)
+    all_link_ref.bind("<Leave>", _on_link_leave)
 
     _popup_refresh_ref = _refresh_target_ui
     win.bind("<Key>", _popup_key)
@@ -2709,25 +2983,41 @@ def _show_popup_ui():
                                bg=PANEL_BG, width=3, anchor="e")
     night_label_ref.grid(row=2, column=3, sticky="e", pady=(int(2 * scale), 0))
 
+    canvas_dim = tk.Canvas(frame, width=int(26 * scale), height=int(22 * scale),
+                           bg=PANEL_BG, highlightthickness=0)
+    canvas_dim.grid(row=3, column=0, sticky="w", padx=(0, int(4 * scale)),
+                    pady=(int(2 * scale), 0))
+    draw_vector_dim(canvas_dim, int(13 * scale), int(11 * scale))
+
+    dim_slider_ref = ThinSlider(frame, from_=0, to=100,
+                                command=set_dim, initial=current_dim)
+    dim_slider_ref.grid(row=3, column=1, columnspan=2, sticky="ew",
+                        padx=(0, int(6 * scale)), pady=(int(2 * scale), 0))
+
+    dim_label_ref = tk.Label(frame, text=f"{current_dim}",
+                             font=("Segoe UI", 10), fg=TEXT_COLOR,
+                             bg=PANEL_BG, width=3, anchor="e")
+    dim_label_ref.grid(row=3, column=3, sticky="e", pady=(int(2 * scale), 0))
+
     canvas_contrast = tk.Canvas(frame, width=int(26 * scale), height=int(22 * scale),
                                 bg=PANEL_BG, highlightthickness=0)
-    canvas_contrast.grid(row=3, column=0, sticky="w", padx=(0, int(4 * scale)),
+    canvas_contrast.grid(row=4, column=0, sticky="w", padx=(0, int(4 * scale)),
                          pady=(int(2 * scale), 0))
     draw_vector_contrast(canvas_contrast, int(13 * scale), int(11 * scale))
 
     contrast_slider_ref = ThinSlider(frame, from_=0, to=100,
                                      command=set_contrast, initial=current_contrast)
-    contrast_slider_ref.grid(row=3, column=1, columnspan=2, sticky="ew",
+    contrast_slider_ref.grid(row=4, column=1, columnspan=2, sticky="ew",
                              padx=(0, int(6 * scale)), pady=(int(2 * scale), 0))
 
     contrast_label_ref = tk.Label(frame, text=f"{current_contrast}",
                                   font=("Segoe UI", 10), fg=TEXT_COLOR,
                                   bg=PANEL_BG, width=3, anchor="e")
-    contrast_label_ref.grid(row=3, column=3, sticky="e", pady=(int(2 * scale), 0))
+    contrast_label_ref.grid(row=4, column=3, sticky="e", pady=(int(2 * scale), 0))
 
     btn_canvas = tk.Canvas(frame, height=int(30 * scale), bg=PANEL_BG,
                            highlightthickness=0, cursor="hand2")
-    btn_canvas.grid(row=4, column=0, columnspan=2, sticky="ew",
+    btn_canvas.grid(row=5, column=0, columnspan=2, sticky="ew",
                     padx=(0, int(6 * scale)), pady=(int(8 * scale), 0))
 
     def current_bg():
@@ -2770,7 +3060,7 @@ def _show_popup_ui():
 
     pal_canvas = tk.Canvas(frame, width=int(30 * scale), height=int(30 * scale),
                            bg=PANEL_BG, highlightthickness=0, cursor="hand2")
-    pal_canvas.grid(row=4, column=2, sticky="e", padx=(0, int(6 * scale)),
+    pal_canvas.grid(row=5, column=2, sticky="e", padx=(0, int(6 * scale)),
                     pady=(int(8 * scale), 0))
 
     def draw_palette_btn(hover=False):
@@ -2792,7 +3082,7 @@ def _show_popup_ui():
 
     tog_canvas = tk.Canvas(frame, width=int(30 * scale), height=int(30 * scale),
                            bg=PANEL_BG, highlightthickness=0, cursor="hand2")
-    tog_canvas.grid(row=4, column=3, sticky="e", pady=(int(8 * scale), 0))
+    tog_canvas.grid(row=5, column=3, sticky="e", pady=(int(8 * scale), 0))
     contrast_row_widgets = (canvas_contrast, contrast_slider_ref, contrast_label_ref)
 
     def draw_toggle(hover=False):
@@ -2838,6 +3128,7 @@ def _show_popup_ui():
     win.bind("<FocusOut>", on_popup_focus_out)
     _refresh_target_ui()
     win.focus_force()
+    _raise_popup_above_dim()
 
 PANEL_TEST_SOLIDS = [(0, 0, 0), (255, 255, 255), (255, 0, 0),
                      (0, 255, 0), (0, 0, 255), (128, 128, 128)]
@@ -2958,6 +3249,7 @@ def close_panel_test(restore_gamma=True):
             win.destroy()
         except Exception:
             pass
+    _set_dim_suppressed(False)
     if restore_gamma and not _shutting_down.is_set():
         request_gamma_update(*gamma_target())
 
@@ -2965,6 +3257,7 @@ def _open_panel_test():
     global panel_test_windows
     close_popup()
     close_about()
+    _set_dim_suppressed(True)
 
     user32 = ctypes.windll.user32
     old_ctx = None
@@ -3086,6 +3379,12 @@ def quit_app(icon, item):
         close_panel_test(restore_gamma=False)
         close_popup()
         close_about()
+        for w in list(_dim_windows.values()):
+            try:
+                w.destroy()
+            except Exception:
+                pass
+        _dim_windows.clear()
         try:
             root_window.quit()
             root_window.destroy()
@@ -3293,6 +3592,7 @@ tray_icon_ref = pystray.Icon(
         pystray.MenuItem(lambda item: t("menu_autostart"), toggle_autostart,
                          checked=lambda item: is_autostart_enabled()),
         pystray.MenuItem(lambda item: t("menu_lang"), toggle_language),
+        pystray.MenuItem(lambda item: t("menu_reset_dim"), reset_dim_action),
         pystray.Menu.SEPARATOR,
         pystray.MenuItem(lambda item: t("menu_exit"), quit_app)
     )
@@ -3305,5 +3605,6 @@ enqueue_brightness(None, force=True)
 request_gamma_static()
 start_display_watcher()
 save_config()
+ui_call(_rebuild_dim_overlays)
 
 tray_icon_ref.run()
