@@ -3463,6 +3463,9 @@ def _popup_key(event):
     if event.keysym == "Escape":
         close_popup()
         return "break"
+    if event.keysym.lower() == "q" and (event.state & 0x4) and (event.state & 0x1):
+        quit_app(None, None)
+        return "break"
     if event.keysym == "0":
         _set_target("all")
         return "break"
