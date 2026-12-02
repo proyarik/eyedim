@@ -2960,6 +2960,24 @@ def _target_subtitle():
 def _mini_map_boxes(cw, ch):
     if not MONITORS:
         return []
+    if len(MONITORS) > 2:
+        pad = 2.0
+        gap = 4.0
+        cols = 2
+        rows = (len(MONITORS) + 1) // 2
+        cell_w = max(1.0, (cw - 2 * pad - (cols - 1) * gap) / cols)
+        cell_h = max(1.0, (ch - 2 * pad - (rows - 1) * gap) / rows)
+        out = []
+        for i, m in enumerate(MONITORS):
+            row = i // cols
+            col = i % cols
+            if len(MONITORS) % 2 == 1 and i == len(MONITORS) - 1:
+                x = (cw - cell_w) / 2.0
+            else:
+                x = pad + col * (cell_w + gap)
+            y = pad + row * (cell_h + gap)
+            out.append((m, x, y, x + cell_w, y + cell_h))
+        return out
     minx = min(m["rect"][0] for m in MONITORS)
     miny = min(m["rect"][1] for m in MONITORS)
     maxx = max(m["rect"][2] for m in MONITORS)
