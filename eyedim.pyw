@@ -61,28 +61,6 @@ try:
 
     _pystray_win32.ChangeWindowMessageFilterEx = _safe_change_window_message_filter_ex
     _pystray_win32.Shell_NotifyIcon = _logged_shell_notify_icon
-
-    from pystray._win32 import Icon as _PystrayWinIcon
-    _pystray_assert_icon = _PystrayWinIcon._assert_icon_handle
-
-    def _assert_icon_from_file(self):
-        if self._icon_handle:
-            return
-        try:
-            icon_path = _resource_path("icon.ico")
-            handle = _pystray_win32.LoadImage(
-                None, icon_path, _pystray_win32.IMAGE_ICON, 0, 0,
-                _pystray_win32.LR_DEFAULTSIZE | _pystray_win32.LR_LOADFROMFILE)
-            if handle:
-                self._icon_handle = handle
-                _tray_debug(f"icon loaded from {icon_path}")
-                return
-            _tray_debug("LoadImage returned 0; falling back to temp serializer")
-        except Exception as e:
-            _tray_debug(f"LoadImage failed: {e!r}")
-        _pystray_assert_icon(self)
-
-    _PystrayWinIcon._assert_icon_handle = _assert_icon_from_file
 except Exception:
     pass
 from PIL import Image, ImageDraw, ImageFont
@@ -137,7 +115,7 @@ try:
 except Exception:
     pass
 
-APP_VERSION = "v2.3.0"
+APP_VERSION = "v2.3.1"
 DONATE_URL = "https://your-donation-link.com"
 PROJECT_URL = "https://proyarik.github.io/eyedim/"
 
@@ -308,6 +286,10 @@ TRANSLATIONS = {
         "about_support": "Support the project:",
         "tooltip_format": "Eyedim — Brightness: {}% | Night Light: {}% | Contrast: {}%",
         "tooltip_format_short": "Eyedim — Brightness: {}% | Night Light: {}%",
+        "tooltip_brightness": "Brightness",
+        "tooltip_night_light": "Night light",
+        "tooltip_dim_overlay": "Dim overlay",
+        "tooltip_contrast": "Contrast",
         "test_hint": "{}/{} · {} · Click or Space: next · Right-click or ←: back · Esc: exit",
         "test_screens": ["Black", "White", "Red", "Green", "Blue", "Gray",
                          "Grid", "Fine grid", "Very fine grid", "Test card"]
@@ -339,6 +321,10 @@ TRANSLATIONS = {
         "about_support": "Поддержать проект:",
         "tooltip_format": "Eyedim — Яркость: {}% | Ночной свет: {}% | Контраст: {}%",
         "tooltip_format_short": "Eyedim — Яркость: {}% | Ночной свет: {}%",
+        "tooltip_brightness": "Яркость",
+        "tooltip_night_light": "Ночной свет",
+        "tooltip_dim_overlay": "Затемнение (оверлей)",
+        "tooltip_contrast": "Контрастность",
         "test_hint": "{}/{} · {} · Щелчок или пробел — дальше · Правая кнопка или ← — назад · Esc — выход",
         "test_screens": ["Чёрный", "Белый", "Красный", "Зелёный", "Синий", "Серый",
                          "Сетка", "Мелкая сетка", "Очень мелкая сетка", "Настроечная таблица"]
@@ -780,6 +766,61 @@ def _fade_in_window(win, duration_ms=150):
 
     win.after(0, step)
 
+_tooltip_window = None
+_tooltip_job = None
+
+def _hide_tooltip(event=None):
+    global _tooltip_window, _tooltip_job
+    if _tooltip_job is not None:
+        try:
+            root_window.after_cancel(_tooltip_job)
+        except Exception:
+            pass
+        _tooltip_job = None
+    if _tooltip_window is not None:
+        try:
+            _tooltip_window.destroy()
+        except Exception:
+            pass
+        _tooltip_window = None
+
+def _show_tooltip(text, x_root, y_root):
+    global _tooltip_window
+    _hide_tooltip()
+    if root_window is None:
+        return
+    win = tk.Toplevel(root_window)
+    _tooltip_window = win
+    win.overrideredirect(True)
+    win.attributes("-topmost", True)
+    win.configure(bg=BORDER_COLOR)
+    label = tk.Label(win, text=text, font=("Segoe UI", 8),
+                     fg=TEXT_COLOR, bg=PANEL_BG, padx=7, pady=3)
+    label.pack(padx=1, pady=1)
+    win.update_idletasks()
+    ww = win.winfo_reqwidth()
+    wh = win.winfo_reqheight()
+    sw = win.winfo_screenwidth()
+    sh = win.winfo_screenheight()
+    x = min(max(4, x_root + 10), max(4, sw - ww - 4))
+    y = y_root + 20
+    if y + wh > sh - 4:
+        y = y_root - wh - 12
+    win.geometry(f"+{x}+{y}")
+    win.deiconify()
+
+def _attach_tooltip(widget, text):
+    def enter(event):
+        global _tooltip_job
+        _hide_tooltip()
+        if not text:
+            return
+        _tooltip_job = widget.after(
+            420, lambda: _show_tooltip(text, event.x_root, event.y_root))
+    widget.bind("<Enter>", enter, add="+")
+    widget.bind("<Leave>", _hide_tooltip, add="+")
+    widget.bind("<ButtonPress>", _hide_tooltip, add="+")
+
 def _ui_scale():
     try:
         return max(1.0, root_window.winfo_fpixels("1i") / 96.0)
@@ -887,6 +928,7 @@ def toggle_theme(icon, item):
     ui_call(_apply_theme_and_rebuild)
 
 def _apply_theme_and_rebuild():
+    _hide_tooltip()
     _apply_theme(THEME)
     _apply_tk_theme_options()
     _ui_clear_photo_cache()
@@ -921,8 +963,8 @@ def update_tray_icon():
     if not tray_icon_ref:
         return
     icon_key = (current_brightness, accent_color)
-    if _tray_last_icon_key is None:
-        tray_icon_ref.icon = create_app_icon()
+    if icon_key != _tray_last_icon_key:
+        tray_icon_ref.icon = create_text_icon(current_brightness)
         _tray_last_icon_key = icon_key
     b_val = current_brightness
     nl_val = current_night_light
@@ -2116,6 +2158,7 @@ def close_color_picker():
 
 def close_popup():
     global popup_window, brightness_slider_ref, night_slider_ref, contrast_slider_ref
+    _hide_tooltip()
     global brightness_label_ref, night_label_ref, contrast_label_ref
     global mode_btn_redraw_ref, palette_btn_redraw_ref
     global mini_map_canvas_ref, target_name_ref, target_sub_ref, all_link_ref
@@ -2235,7 +2278,7 @@ def _show_color_picker_ui():
     win.withdraw()
     win.title(t("color_dialog_title"))
     try:
-        win.iconbitmap(_resource_path(os.path.join("assets", "feather_window.ico")))
+        win.iconbitmap(_resource_path("icon.ico"))
     except Exception:
         pass
     win.minsize(int(310 * scale), 1)
@@ -3728,6 +3771,7 @@ def _show_popup_ui():
                            bg=PANEL_BG, highlightthickness=0)
     canvas_sun.grid(row=1, column=0, sticky="w", padx=(0, int(4 * scale)))
     draw_vector_sun(canvas_sun, int(13 * scale), int(11 * scale))
+    _attach_tooltip(canvas_sun, t("tooltip_brightness"))
 
     brightness_slider_ref = ThinSlider(frame, from_=0, to=100,
                                        command=set_brightness, initial=current_brightness)
@@ -3744,6 +3788,7 @@ def _show_popup_ui():
     canvas_moon.grid(row=2, column=0, sticky="w", padx=(0, int(4 * scale)),
                      pady=(int(2 * scale), 0))
     draw_vector_moon(canvas_moon, int(13 * scale), int(11 * scale), bg=PANEL_BG)
+    _attach_tooltip(canvas_moon, t("tooltip_night_light"))
 
     night_slider_ref = ThinSlider(frame, from_=0, to=100,
                                   command=set_night_light, initial=current_night_light)
@@ -3760,6 +3805,7 @@ def _show_popup_ui():
     canvas_dim.grid(row=3, column=0, sticky="w", padx=(0, int(4 * scale)),
                     pady=(int(2 * scale), 0))
     draw_vector_dim(canvas_dim, int(13 * scale), int(11 * scale))
+    _attach_tooltip(canvas_dim, t("tooltip_dim_overlay"))
 
     dim_slider_ref = ThinSlider(frame, from_=0, to=100,
                                 command=set_dim, initial=current_dim)
@@ -3776,6 +3822,7 @@ def _show_popup_ui():
     canvas_contrast.grid(row=4, column=0, sticky="w", padx=(0, int(4 * scale)),
                          pady=(int(2 * scale), 0))
     draw_vector_contrast(canvas_contrast, int(13 * scale), int(11 * scale))
+    _attach_tooltip(canvas_contrast, t("tooltip_contrast"))
 
     contrast_slider_ref = ThinSlider(frame, from_=0, to=100,
                                      command=set_contrast, initial=current_contrast)
@@ -3885,6 +3932,7 @@ def _show_popup_ui():
     tog_canvas.bind("<Enter>", lambda e: draw_toggle(True))
     tog_canvas.bind("<Leave>", lambda e: draw_toggle(False))
     tog_canvas.bind("<Button-1>", on_toggle_contrast)
+    _attach_tooltip(tog_canvas, t("tooltip_contrast"))
     apply_contrast_visibility()
 
     def on_popup_focus_out(e):
@@ -4355,7 +4403,7 @@ _tray_debug(f"start argv={sys.argv!r}")
 
 tray_icon_ref = pystray.Icon(
     "Eyedim",
-    create_app_icon(),
+    create_text_icon(current_brightness),
     f"Eyedim {APP_VERSION} — Brightness: {current_brightness}%",
     pystray.Menu(
         pystray.MenuItem(lambda item: t("menu_settings"), show_popup, default=True),
