@@ -527,11 +527,61 @@ def ui_call(fn, *args, **kwargs):
         return
     root_window.after(0, lambda: fn(*args, **kwargs))
 
+def _fade_in_window(win, duration_ms=150):
+    try:
+        win.attributes("-alpha", 0.0)
+    except Exception:
+        return
+    started = time.monotonic()
+
+    def step():
+        try:
+            if not win.winfo_exists():
+                return
+            p = min(1.0, (time.monotonic() - started) / max(0.001, duration_ms / 1000.0))
+            win.attributes("-alpha", 1.0 - (1.0 - p) ** 3)
+            if p < 1.0:
+                win.after(16, step)
+        except Exception:
+            pass
+
+    win.after(0, step)
+
 def _ui_scale():
     try:
         return max(1.0, root_window.winfo_fpixels("1i") / 96.0)
     except Exception:
         return 1.0
+
+_ui_photo_cache = {}
+
+def _ui_photo(key, w, h, paint, supersample=4):
+    cached = _ui_photo_cache.get(key)
+    if cached is not None:
+        return cached
+    w = max(1, int(round(w)))
+    h = max(1, int(round(h)))
+    img = Image.new("RGBA", (w * supersample, h * supersample), (0, 0, 0, 0))
+    paint(ImageDraw.Draw(img), supersample)
+    img = img.resize((w, h), Image.Resampling.BOX)
+    from PIL import ImageTk
+    photo = ImageTk.PhotoImage(img)
+    _ui_photo_cache[key] = photo
+    return photo
+
+def _ui_font(size, bold=True):
+    names = ("segoeuib.ttf", "seguisb.ttf", "arialbd.ttf") if bold else \
+            ("segoeui.ttf", "arial.ttf")
+    px = max(6, int(round(size)))
+    for name in names:
+        try:
+            return ImageFont.truetype(name, px)
+        except Exception:
+            continue
+    return ImageFont.load_default()
+
+def _ui_clear_photo_cache():
+    _ui_photo_cache.clear()
 
 def is_autostart_enabled():
     try:
@@ -645,6 +695,8 @@ def set_accent_color(new_hex, record_history=True, persist=True):
                 sl.draw()
         if palette_btn_redraw_ref:
             palette_btn_redraw_ref()
+        if _popup_refresh_ref:
+            _popup_refresh_ref()
         if persist:
             schedule_save()
 
@@ -1419,14 +1471,44 @@ def create_text_icon(brightness_val):
             text, fill=(r, g, b), font=font)
     return image
 
+def _sun_photo(size):
+    key = ("sun", size)
+    def paint(d, k):
+        s = size * k
+        cx = cy = s / 2.0
+        r = s * (5.0 / 22.0)
+        d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=SUN_COLOR)
+        lw = max(1, int(round(s * (1.8 / 22.0))))
+        for i in range(8):
+            a = math.radians(i * 45)
+            r1 = s * (7.0 / 22.0)
+            r2 = s * (10.8 / 22.0)
+            d.line([cx + r1 * math.cos(a), cy + r1 * math.sin(a),
+                    cx + r2 * math.cos(a), cy + r2 * math.sin(a)],
+                   fill=SUN_COLOR, width=lw)
+    return _ui_photo(key, size, size, paint)
+
 def draw_vector_sun(canvas, x, y):
-    r = 5
-    canvas.create_oval(x - r, y - r, x + r, y + r, fill=SUN_COLOR, outline="")
-    for i in range(8):
-        a = math.radians(i * 45)
-        x1 = x + 8 * math.cos(a); y1 = y + 8 * math.sin(a)
-        x2 = x + 11 * math.cos(a); y2 = y + 11 * math.sin(a)
-        canvas.create_line(x1, y1, x2, y2, fill=SUN_COLOR, width=2, capstyle="round")
+    size = int(round(22 * _ui_scale()))
+    canvas.create_image(x, y, image=_sun_photo(size), anchor="center")
+
+def _moon_photo(size):
+    key = ("moon", size)
+    s_ui = _ui_scale()
+    k_scale = (size / 24.0) if size else 1.0
+
+    def paint(d, k):
+        s = size * k
+        cx = cy = s / 2.0
+        kk = 0.9 * k_scale
+        ox, oy = -0.7 * kk, 0.7 * kk
+        pts = [(cx + (px + ox) * k, cy + (py + oy) * k) for px, py in _MOON_PTS]
+        d.polygon(pts, fill=MOON_COLOR)
+    return _ui_photo(key, size, size, paint)
+
+def draw_vector_moon(canvas, x, y, bg=PANEL_BG):
+    size = int(round(26 * _ui_scale()))
+    canvas.create_image(x, y, image=_moon_photo(size), anchor="center")
 
 def _moon_points():
     R, rr, ox, oy = 9.0, 9.0, 6.4, -6.4
@@ -1449,14 +1531,6 @@ def _moon_points():
     return outer + inner
 
 _MOON_PTS = _moon_points()
-
-def draw_vector_moon(canvas, x, y, bg=PANEL_BG):
-    k = 0.9
-    cx, cy = x - 0.7 * k, y + 0.7 * k
-    coords = []
-    for px, py in _MOON_PTS:
-        coords += [cx + px * k, cy + py * k]
-    canvas.create_polygon(coords, fill=MOON_COLOR, outline="")
 
 _contrast_icon_cache = {}
 
@@ -1487,7 +1561,8 @@ def _render_contrast_photo(size=18, color="#444444"):
     return photo
 
 def draw_vector_contrast(canvas, x, y, color="#444444"):
-    photo = _render_contrast_photo(18, color=color)
+    size = int(round(18 * _ui_scale()))
+    photo = _render_contrast_photo(size, color=color)
     canvas.create_image(x, y, image=photo, anchor="center")
 
 _dim_icon_cache = {}
@@ -1525,16 +1600,33 @@ def _render_dim_photo(size=18, color="#444444"):
     return photo
 
 def draw_vector_dim(canvas, x, y):
-    canvas.create_image(x, y, image=_render_dim_photo(18), anchor="center")
+    size = int(round(18 * _ui_scale()))
+    canvas.create_image(x, y, image=_render_dim_photo(size), anchor="center")
+
+def _gear_photo(size, color):
+    key = ("gear", size, color)
+    def paint(d, k):
+        s = size * k
+        cx = cy = s / 2.0
+        f = s / 24.0
+        r_in = 3 * f
+        r_teeth = 7 * f
+        r_out = 10 * f
+        lw = max(1, int(round(1.4 * f)))
+        d.ellipse([cx - r_in, cy - r_in, cx + r_in, cy + r_in],
+                  outline=color, width=lw)
+        for i in range(8):
+            a = math.radians(i * 45)
+            d.line([cx + r_teeth * math.cos(a), cy + r_teeth * math.sin(a),
+                    cx + r_out * math.cos(a), cy + r_out * math.sin(a)],
+                   fill=color, width=max(1, lw + 1))
+        d.ellipse([cx - 1.6 * f, cy - 1.6 * f, cx + 1.6 * f, cy + 1.6 * f],
+                  fill=color)
+    return _ui_photo(key, size, size, paint)
 
 def draw_vector_gear(canvas, x, y, color=MOON_COLOR):
-    k = 16 / 24.0
-    canvas.create_oval(x - 3 * k, y - 3 * k, x + 3 * k, y + 3 * k, outline=color, width=1)
-    for i in range(8):
-        a = math.radians(i * 45)
-        canvas.create_line(x + 7 * k * math.cos(a), y + 7 * k * math.sin(a),
-                           x + 10 * k * math.cos(a), y + 10 * k * math.sin(a),
-                           fill=color, width=1, capstyle="round")
+    size = int(round(24 * _ui_scale()))
+    canvas.create_image(x, y, image=_gear_photo(size, color), anchor="center")
 
 _palette_icon_cache = {}
 
@@ -1576,17 +1668,29 @@ def _render_hsv_wheel_photo(size=18, ring=False):
     return photo
 
 def draw_vector_palette(canvas, x, y, dot_color=DEFAULT_ACCENT):
-    photo = _render_hsv_wheel_photo(18, ring=False)
+    size = int(round(18 * _ui_scale()))
+    photo = _render_hsv_wheel_photo(size, ring=False)
     canvas.create_image(x, y, image=photo, anchor="center")
 
+def _round_rect_photo(w, h, color, radius):
+    key = ("round", w, h, color, radius)
+
+    def paint(d, k):
+        sw, sh = w * k, h * k
+        r = max(1, radius * k)
+        d.rounded_rectangle([0, 0, sw - 1, sh - 1], radius=r, fill=color)
+        if sw > 4 * r:
+            inset = max(1, int(round(k)))
+            d.line([(r, inset), (sw - r, inset)],
+                   fill=(255, 255, 255, 55), width=max(1, inset))
+    return _ui_photo(key, w, h, paint)
+
 def draw_round_rect(canvas, w, h, color, radius=6):
-    d = radius * 2
-    canvas.create_arc(0, 0, d, d, start=90, extent=90, fill=color, outline="")
-    canvas.create_arc(w - d, 0, w, d, start=0, extent=90, fill=color, outline="")
-    canvas.create_arc(0, h - d, d, h, start=180, extent=90, fill=color, outline="")
-    canvas.create_arc(w - d, h - d, w, h, start=270, extent=90, fill=color, outline="")
-    canvas.create_rectangle(radius, 0, w - radius, h, fill=color, outline="")
-    canvas.create_rectangle(0, radius, w, h - radius, fill=color, outline="")
+    if w < 2 or h < 2:
+        return
+    radius = int(round(radius * _ui_scale()))
+    photo = _round_rect_photo(int(w), int(h), color, radius)
+    canvas.create_image(0, 0, image=photo, anchor="nw")
 
 _eyedropper_icon_cache = {}
 
@@ -1671,7 +1775,8 @@ def _render_eyedropper_photo(size=24, color="#444444"):
     return photo
 
 def draw_vector_eyedropper(canvas, x, y, color=DEFAULT_ACCENT):
-    photo = _render_eyedropper_photo(26, color=color)
+    size = int(round(26 * _ui_scale()))
+    photo = _render_eyedropper_photo(size, color=color)
     canvas.create_image(x, y, image=photo, anchor="center")
 
 def _sample_cursor_rgb():
@@ -2419,6 +2524,16 @@ def _show_about_ui():
     win.protocol("WM_DELETE_WINDOW", on_close)
     win.deiconify()
 
+def _thumb_photo(diameter, color):
+    key = ("thumb", diameter, color)
+
+    def paint(d, k):
+        s = diameter * k
+        c = s / 2.0
+        r = s / 2.0 - 0.6 * k
+        d.ellipse([c - r, c - r, c + r, c + r], fill=color)
+    return _ui_photo(key, diameter, diameter, paint)
+
 class ThinSlider(tk.Canvas):
     def __init__(self, parent, from_=0, to=100, command=None, initial=0):
         self._scale = _ui_scale()
@@ -2452,7 +2567,7 @@ class ThinSlider(tk.Canvas):
         w = self.winfo_width()
         h = self.winfo_height()
 
-        thumb_size = int(12 * self._scale)
+        thumb_size = int(16 * self._scale)
         margin = thumb_size // 2 + int(2 * self._scale)
         line_y = h // 2
         inner_w = w - 2 * margin
@@ -2469,13 +2584,13 @@ class ThinSlider(tk.Canvas):
             self.create_rectangle(pos, line_y - 1, w - margin, line_y + 1,
                                   fill="#cccccc", outline="")
 
-        self.create_oval(pos - thumb_size // 2, line_y - thumb_size // 2,
-                         pos + thumb_size // 2, line_y + thumb_size // 2,
-                         fill=accent_color, outline=accent_color, width=0)
-
+        thumb_px = int(16 * self._scale)
+        self.create_image(pos, line_y,
+                          image=_thumb_photo(thumb_px, accent_color),
+                          anchor="center")
     def _update_from_event(self, event):
         w = self.winfo_width()
-        thumb_size = int(12 * self._scale)
+        thumb_size = int(16 * self._scale)
         margin = thumb_size // 2 + int(2 * self._scale)
         inner_w = w - 2 * margin
         if inner_w <= 0:
@@ -2501,6 +2616,7 @@ target_name_ref = None
 target_sub_ref = None
 all_link_ref = None
 _mini_hover_key = None
+_mini_hit_boxes = []
 _link_hover = False
 _monitor_outline_wins = []
 _monitor_outline_key = None
@@ -2618,7 +2734,72 @@ def _draw_monitor_glyph(c, box, m, active, hover, s):
                       fill=number, font=("Segoe UI", max(6, int(7 * s)), "bold"),
                       tags=tags)
 
+def _monitor_photo(m, bw, bh, active, hover):
+    s = _ui_scale()
+    key = ("mon", m["key"], int(round(bw)), int(round(bh)), active, hover, accent_color)
+
+    def paint(d, k):
+        bw_k, bh_k = bw * k, bh * k
+        aspect = (m["rect"][2] - m["rect"][0]) / float(max(1, m["rect"][3] - m["rect"][1]))
+        stand_h = max(4.0, bh * 0.24) * k
+        avail_h = max(4.0, bh - stand_h / k - 0.5) * k
+        body_w = min(bw * 0.95, (avail_h / k) * aspect) * k
+        body_h = body_w / aspect
+        if body_h > avail_h:
+            body_h = avail_h
+            body_w = body_h * aspect
+        cx = bw_k / 2.0
+        x0, x1 = cx - body_w / 2.0, cx + body_w / 2.0
+        y0 = (bh - stand_h / k - body_h / k) / 2.0 * k
+        if y0 < 0:
+            y0 = 0.0
+        y1 = y0 + body_h
+        base_y = bh_k - 1.2 * k
+
+        if active:
+            outline = accent_color
+            screen = "#f5d7a4"
+            number = "#8f5206"
+            ring = 1.5 * k
+        elif hover:
+            outline = accent_color
+            screen = "#f9e8cd"
+            number = accent_color
+            ring = 1.3 * k
+        else:
+            outline = "#b3b4bd"
+            screen = "#e3e4eb"
+            number = "#7c7d86"
+            ring = 1.1 * k
+
+        stand_col = "#b7b8c1"
+        base_w = max(6.0, body_w / k * 0.55) * k
+        d.rounded_rectangle([cx - base_w / 2.0, base_y - 1.8 * k,
+                             cx + base_w / 2.0, base_y + 0.4 * k],
+                            radius=1.0 * k, fill=stand_col)
+        neck_w = max(1.8, body_w / k * 0.08) * k
+        d.polygon([(cx - neck_w, y1 - 0.8 * k), (cx + neck_w, y1 - 0.8 * k),
+                   (cx + neck_w * 1.5, base_y - 1.8 * k),
+                   (cx - neck_w * 1.5, base_y - 1.8 * k)], fill=stand_col)
+
+        radius = max(1.2, min(2.6, body_h / k * 0.13)) * k
+        d.rounded_rectangle([x0, y0, x1, y1], radius=radius,
+                            fill="#ffffff", outline=outline,
+                            width=max(1, int(round(ring))))
+        inset_x = max(1.0, body_w / k * 0.045) * k
+        inset_top = max(1.0, body_h / k * 0.07) * k
+        inset_bottom = max(2.0, body_h / k * 0.18) * k
+        d.rounded_rectangle([x0 + inset_x, y0 + inset_top,
+                             x1 - inset_x, y1 - inset_bottom],
+                            radius=max(0.6 * k, radius * 0.45), fill=screen)
+        if body_w / k >= 14 and body_h / k >= 10:
+            fnt = _ui_font(max(8, 9 * s) * k)
+            d.text((cx, (y0 + inset_top + y1 - inset_bottom) / 2.0),
+                   str(m.get("index", 0) + 1), font=fnt, fill=number, anchor="mm")
+    return _ui_photo(key, bw, bh, paint)
+
 def _draw_mini_map(canvas=None, width=None, height=None):
+    global _mini_hit_boxes
     c = canvas if canvas is not None else mini_map_canvas_ref
     if c is None:
         return
@@ -2629,15 +2810,20 @@ def _draw_mini_map(canvas=None, width=None, height=None):
             s = _ui_scale()
             cw, ch = int(MINI_W * s), int(MINI_H * s)
         c.delete("all")
-        s = _ui_scale()
+        _mini_hit_boxes = []
         for m, x0, y0, x1, y1 in _mini_map_boxes(cw, ch):
             active = (target == "all" or target == m["key"])
             hover = (_mini_hover_key == m["key"]) and not active
-            _draw_monitor_glyph(c, (x0, y0, x1, y1), m, active, hover, s)
+            bw = max(1, int(round(x1 - x0)))
+            bh = max(1, int(round(y1 - y0)))
+            photo = _monitor_photo(m, bw, bh, active, hover)
+            c.create_image(round(x0), round(y0), image=photo,
+                           anchor="nw", tags=("mon", m["key"]))
+            _mini_hit_boxes.append((m, x0, y0, x1, y1))
     except Exception:
         pass
 
-def _draw_all_link(canvas=None):
+def _draw_all_link_legacy(canvas=None):
     c = canvas if canvas is not None else all_link_ref
     if c is None:
         return
@@ -2696,6 +2882,80 @@ def _draw_all_link(canvas=None):
             c.create_line(x0 + bw * 0.32, (body_bottom + stand_h) * s,
                           x0 + bw * 0.68, (body_bottom + stand_h) * s,
                           fill=col, width=lw)
+    except Exception:
+        pass
+
+def _all_link_photo(w, h, active, hover):
+    s = _ui_scale()
+    n = len(MONITORS)
+    key = ("link", w, h, active, hover, accent_color, n)
+
+    def paint(d, k):
+        col = accent_color if (active or hover) else "#9697a1"
+        soft = "#f5d7a4" if active else ("#f9e8cd" if hover else "#e3e4eb")
+        lw = max(1, int(round(1.4 * s * k)))
+
+        def U(v):
+            return v * s * k
+
+        pad = 1.5
+        gap = 4.0 if n <= 2 else 3.0
+        ww = max(6.0, (44 - 2 * pad - (n - 1) * gap) / n)
+        hh = min(11.0, ww * 0.62)
+        if hh < ww * 0.62:
+            ww = hh / 0.62
+        total = n * ww + (n - 1) * gap
+        start = (44 - total) / 2.0
+        y0 = 2.5
+        body_bottom = y0 + hh
+        stand_h = 2.0
+        xs = [start + i * (ww + gap) for i in range(max(1, n))]
+        centers = [(x + ww / 2.0, body_bottom + stand_h) for x in xs]
+
+        for i in range(max(0, n - 1)):
+            x1, y1 = centers[i]
+            x2, y2 = centers[i + 1]
+            mid_x = (x1 + x2) / 2.0
+            d.line([U(x1), U(y1), U(mid_x), U(max(y1, y2) + 3.2), U(x2), U(y2)],
+                   fill=col, width=lw, joint="curve")
+        if n > 1:
+            x1, y1 = centers[0]
+            d.line([U(x1), U(y1), U(x1 - 4.0), U(y1 + 3.2),
+                    U(x1 - 2.2), U(y1 + 4.8)], fill=col, width=lw, joint="curve")
+            x2, y2 = centers[-1]
+            d.line([U(x2), U(y2), U(x2 + 4.0), U(y2 + 3.2),
+                    U(x2 + 2.2), U(y2 + 4.8)], fill=col, width=lw, joint="curve")
+
+        for x in xs[:n]:
+            x0 = U(x)
+            yy0 = U(y0)
+            bw = U(ww)
+            bh = U(hh)
+            d.rounded_rectangle([x0, yy0, x0 + bw, yy0 + bh],
+                                radius=U(1.3), fill="#ffffff", outline=col,
+                                width=max(1, int(round(s * k))))
+            d.rounded_rectangle([x0 + U(1.0), yy0 + U(1.0),
+                                 x0 + bw - U(1.0), yy0 + bh - U(2.0)],
+                                radius=U(0.7), fill=soft)
+            d.line([x0 + bw / 2.0, yy0 + bh, x0 + bw / 2.0, U(body_bottom + stand_h)],
+                   fill=col, width=lw)
+            d.line([x0 + bw * 0.32, U(body_bottom + stand_h),
+                    x0 + bw * 0.68, U(body_bottom + stand_h)],
+                   fill=col, width=lw)
+    return _ui_photo(key, w, h, paint)
+
+def _draw_all_link(canvas=None):
+    c = canvas if canvas is not None else all_link_ref
+    if c is None:
+        return
+    try:
+        c.delete("all")
+        s = _ui_scale()
+        w = int(round(44 * s))
+        h = int(round(30 * s))
+        active = (target == "all")
+        c.create_image(0, 0, image=_all_link_photo(w, h, active, _link_hover),
+                       anchor="nw")
     except Exception:
         pass
 
@@ -2760,14 +3020,10 @@ def _show_monitor_outline(m):
             pass
 
 def _map_key_under(event):
-    c = event.widget
-    items = c.find_withtag("current")
-    if not items:
-        return None
-    tags = c.gettags(items[0])
-    if len(tags) < 2:
-        return None
-    return tags[1]
+    for m, x0, y0, x1, y1 in _mini_hit_boxes:
+        if x0 <= event.x <= x1 and y0 <= event.y <= y1:
+            return m["key"]
+    return None
 
 def _on_map_motion(event):
     global _mini_hover_key
@@ -3237,6 +3493,7 @@ def _show_popup_ui():
     update_popup_labels_and_sliders()
     win.focus_force()
     _raise_popup_above_dim()
+    _fade_in_window(win)
 
 PANEL_TEST_SOLIDS = [(0, 0, 0), (255, 255, 255), (255, 0, 0),
                      (0, 255, 0), (0, 0, 255), (128, 128, 128)]
