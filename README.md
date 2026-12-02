@@ -9,7 +9,7 @@ Small Windows utility to control display **brightness**, **night light**, **cont
 - Brightness control across monitors (DDC/CI + WMI, with smooth transitions and tray mouse-wheel control at 5% per notch)
 - Night light (warm color temperature) and contrast adjustment via gamma ramp
 - Software dimming layer down to near-black on any monitor, including panels where DDC/CI or gamma ramps are unavailable; `Ctrl+Alt+D` or the tray menu resets it instantly
-- Per-monitor targeting: all adjustments apply to every display by default; click a display on the popup mini-map to adjust only that one (the choice is remembered), click the bow icon on the right to go back to "all monitors"
+- Per-monitor targeting: all adjustments apply to every display by default; click a display on the popup mini-map to adjust only that one (the choice is remembered), click the linked-monitors icon on the right to go back to "all monitors"
 - Accent color picker for sliders and the tray icon (Excel-style spectrum, luminance wheel control, HEX input/copy/paste, screen eyedropper, and recent colors history saved in `%APPDATA%\Eyedim\config.json`)
 - "User" and "Default" preset modes
 - Display panel & dead pixel test from the tray menu across all monitors at once (solid black, white, red, green, blue, and gray screens, three grid densities, and a test card; temporarily uses neutral gamma for accurate inspection; click/`Space`/`→` next, right-click/`←` back, `Esc` exit)

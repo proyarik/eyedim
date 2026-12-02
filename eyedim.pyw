@@ -2588,26 +2588,56 @@ def _draw_all_link(canvas=None):
         s = _ui_scale()
         active = (target == "all")
         col = accent_color if (active or _link_hover) else "#a9aab3"
-        lw = max(1, int(round(2 * s)))
-        cx, cy = 20 * s, 12.5 * s
-        c.create_line(cx - 1.2 * s, cy + 3.0 * s, cx - 4.6 * s, cy + 10.5 * s,
-                      fill=col, width=lw, capstyle="round")
-        c.create_line(cx + 1.2 * s, cy + 3.0 * s, cx + 4.6 * s, cy + 10.5 * s,
-                      fill=col, width=lw, capstyle="round")
-        left = [cx - 1.6 * s, cy,
-                cx - 6.0 * s, cy - 5.0 * s,
-                cx - 10.0 * s, cy - 2.2 * s,
-                cx - 9.2 * s, cy + 3.2 * s,
-                cx - 2.2 * s, cy + 1.2 * s]
-        right = [cx + 1.6 * s, cy,
-                 cx + 6.0 * s, cy - 5.0 * s,
-                 cx + 10.0 * s, cy - 2.2 * s,
-                 cx + 9.2 * s, cy + 3.2 * s,
-                 cx + 2.2 * s, cy + 1.2 * s]
-        c.create_polygon(left, smooth=True, fill=col, outline="")
-        c.create_polygon(right, smooth=True, fill=col, outline="")
-        c.create_oval(cx - 2.4 * s, cy - 2.4 * s, cx + 2.4 * s, cy + 2.4 * s,
-                      fill="#ffffff", outline=col, width=1)
+        soft = "#f6dcb0" if active else ("#fbf0dd" if _link_hover else "#e6e7ed")
+        n = len(MONITORS)
+        if n == 0:
+            return
+        lw = max(1, int(round(s)))
+        pad = 1.5
+        gap = 4.0 if n <= 2 else 3.0
+        w = max(6.0, (44 - 2 * pad - (n - 1) * gap) / n)
+        h = min(11.0, w * 0.62)
+        if h < w * 0.62:
+            w = h / 0.62
+        total_w = n * w + (n - 1) * gap
+        start_x = (44 - total_w) / 2.0
+        y0 = 2.5
+        body_bottom = y0 + h
+        stand_h = 2.0
+        xs = [start_x + i * (w + gap) for i in range(n)]
+        centers = [(x + w / 2.0, body_bottom + stand_h) for x in xs]
+
+        for i in range(n - 1):
+            x1, y1 = centers[i]
+            x2, y2 = centers[i + 1]
+            mid_x = (x1 + x2) / 2.0
+            sag = 3.2
+            c.create_line(x1 * s, y1 * s, mid_x * s, (max(y1, y2) + sag) * s,
+                          x2 * s, y2 * s, smooth=True, fill=col, width=lw)
+        if n > 1:
+            c.create_line(centers[0][0] * s, centers[0][1] * s,
+                          (centers[0][0] - 4.0) * s, (centers[0][1] + 3.2) * s,
+                          (centers[0][0] - 2.2) * s, (centers[0][1] + 4.8) * s,
+                          smooth=True, fill=col, width=lw)
+            c.create_line(centers[-1][0] * s, centers[-1][1] * s,
+                          (centers[-1][0] + 4.0) * s, (centers[-1][1] + 3.2) * s,
+                          (centers[-1][0] + 2.2) * s, (centers[-1][1] + 4.8) * s,
+                          smooth=True, fill=col, width=lw)
+
+        for x, m in zip(xs, MONITORS):
+            x0 = x * s
+            yy0 = y0 * s
+            bw, bh = w * s, h * s
+            _canvas_round_rect(c, x0, yy0, x0 + bw, yy0 + bh, 1.3 * s,
+                               fill="#ffffff", outline=col, width=1)
+            _canvas_round_rect(c, x0 + 1.0 * s, yy0 + 1.0 * s,
+                               x0 + bw - 1.0 * s, yy0 + bh - 2.0 * s,
+                               0.7 * s, fill=soft)
+            c.create_line(x0 + bw / 2.0, yy0 + bh, x0 + bw / 2.0,
+                          (body_bottom + stand_h) * s, fill=col, width=lw)
+            c.create_line(x0 + bw * 0.32, (body_bottom + stand_h) * s,
+                          x0 + bw * 0.68, (body_bottom + stand_h) * s,
+                          fill=col, width=lw)
     except Exception:
         pass
 
@@ -2942,7 +2972,7 @@ def _show_popup_ui():
                               bg=PANEL_BG, anchor="w", justify="left")
     target_sub_ref.pack(anchor="w")
 
-    all_link_ref = tk.Canvas(head, width=int(40 * scale), height=int(28 * scale),
+    all_link_ref = tk.Canvas(head, width=int(44 * scale), height=int(30 * scale),
                              bg=PANEL_BG, highlightthickness=0, cursor="hand2")
     all_link_ref.pack(side="right")
     all_link_ref.bind("<Button-1>", lambda e: _set_target("all"))
