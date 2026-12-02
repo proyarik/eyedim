@@ -115,7 +115,7 @@ try:
 except Exception:
     pass
 
-APP_VERSION = "v2.3.1"
+APP_VERSION = "v2.3.2"
 DONATE_URL = "https://your-donation-link.com"
 PROJECT_URL = "https://proyarik.github.io/eyedim/"
 
@@ -798,6 +798,18 @@ def _show_tooltip(text, x_root, y_root):
                      fg=TEXT_COLOR, bg=PANEL_BG, padx=7, pady=3)
     label.pack(padx=1, pady=1)
     win.update_idletasks()
+    try:
+        hwnd = _dim_root_hwnd(win) or win.winfo_id()
+        GWL_EXSTYLE = -20
+        WS_EX_TOOLWINDOW = 0x00000080
+        WS_EX_NOACTIVATE = 0x08000000
+        ex = ctypes.windll.user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+        ctypes.windll.user32.SetWindowLongW(
+            hwnd, GWL_EXSTYLE, ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
+        ctypes.windll.user32.SetWindowPos(
+            hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
+    except Exception:
+        pass
     ww = win.winfo_reqwidth()
     wh = win.winfo_reqheight()
     sw = win.winfo_screenwidth()
