@@ -26,6 +26,7 @@ from array import array
 
 # --- SYSTEM CONSTANTS ---
 DWMWA_WINDOW_CORNER_PREFERENCE = 33
+DWMWA_USE_IMMERSIVE_DARK_MODE = 20
 DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
 
 # --- DPI / CLEARTYPE (process level, must run before Tk) ---
@@ -56,14 +57,134 @@ PROJECT_URL = "https://proyarik.github.io/eyedim/"
 
 # --- DEFAULTS / LOOK ---
 DEFAULT_PRESET = (80, 10, 50)
-PANEL_BG = "#f4f4f6"
+
+THEMES = {
+    "light": {
+        "panel": "#f4f4f6", "text": "#222222", "muted": "#7a7a80",
+        "btn": "#dcdce0", "btn_hover": "#d0d0d6", "border": "#c4c4cc",
+        "track": "#cccccc", "icon": "#444444",
+        "field_bg": "#ffffff", "field_fg": "#333333",
+        "accent_hover": "#b06f0c", "accent_soft": "#efd29a",
+        "accent_soft_hover": "#f6dfb8",
+        "monitor_body": "#ffffff", "monitor_outline": "#b3b4bd",
+        "monitor_screen": "#e3e4eb", "monitor_number": "#7c7d86",
+        "monitor_active_screen": "#f5d7a4", "monitor_active_number": "#8f5206",
+        "monitor_hover_screen": "#f9e8cd", "monitor_stand": "#b7b8c1",
+        "link_inactive": "#9697a1", "link_soft": "#e3e4eb",
+        "link_active_soft": "#f5d7a4", "link_hover_soft": "#f9e8cd",
+        "moon": "#2f5fd0", "dark_title": False,
+    },
+    "dark": {
+        "panel": "#1e1f23", "text": "#e8e9ee", "muted": "#9a9ca6",
+        "btn": "#2c2e34", "btn_hover": "#3a3d45", "border": "#3b3d45",
+        "track": "#4a4d56", "icon": "#c7c9d2",
+        "field_bg": "#15161a", "field_fg": "#e8e9ee",
+        "accent_hover": "#f0b14a", "accent_soft": "#4a3517",
+        "accent_soft_hover": "#5a411d",
+        "monitor_body": "#2b2d33", "monitor_outline": "#4a4d56",
+        "monitor_screen": "#17181c", "monitor_number": "#b9bcc6",
+        "monitor_active_screen": "#4a3210", "monitor_active_number": "#f0b14a",
+        "monitor_hover_screen": "#3a2c18", "monitor_stand": "#5a5c66",
+        "link_inactive": "#7f818b", "link_soft": "#2b2d33",
+        "link_active_soft": "#4a3210", "link_hover_soft": "#3a2c18",
+        "moon": "#7aa2ff", "dark_title": True,
+    },
+}
+
+THEME = "light"
+PANEL_BG = THEMES["light"]["panel"]
+TEXT_COLOR = THEMES["light"]["text"]
+MUTED_COLOR = THEMES["light"]["muted"]
+BTN_BG = THEMES["light"]["btn"]
+BTN_BG_HOVER = THEMES["light"]["btn_hover"]
+BORDER_COLOR = THEMES["light"]["border"]
+TRACK_COLOR = THEMES["light"]["track"]
+ICON_COLOR = THEMES["light"]["icon"]
+FIELD_BG = THEMES["light"]["field_bg"]
+FIELD_FG = THEMES["light"]["field_fg"]
+ACCENT_HOVER = THEMES["light"]["accent_hover"]
+ACCENT_SOFT = THEMES["light"]["accent_soft"]
+ACCENT_SOFT_HOVER = THEMES["light"]["accent_soft_hover"]
+MONITOR_BODY = THEMES["light"]["monitor_body"]
+MONITOR_OUTLINE = THEMES["light"]["monitor_outline"]
+MONITOR_SCREEN = THEMES["light"]["monitor_screen"]
+MONITOR_NUMBER = THEMES["light"]["monitor_number"]
+MONITOR_ACTIVE_SCREEN = THEMES["light"]["monitor_active_screen"]
+MONITOR_ACTIVE_NUMBER = THEMES["light"]["monitor_active_number"]
+MONITOR_HOVER_SCREEN = THEMES["light"]["monitor_hover_screen"]
+MONITOR_STAND = THEMES["light"]["monitor_stand"]
+LINK_INACTIVE = THEMES["light"]["link_inactive"]
+LINK_SOFT = THEMES["light"]["link_soft"]
+LINK_ACTIVE_SOFT = THEMES["light"]["link_active_soft"]
+LINK_HOVER_SOFT = THEMES["light"]["link_hover_soft"]
+DARK_TITLE = False
+
+def _apply_theme(name):
+    global THEME, PANEL_BG, TEXT_COLOR, MUTED_COLOR, BTN_BG, BTN_BG_HOVER
+    global BORDER_COLOR, TRACK_COLOR, ICON_COLOR, FIELD_BG, FIELD_FG
+    global ACCENT_HOVER, ACCENT_SOFT, ACCENT_SOFT_HOVER
+    global MONITOR_BODY, MONITOR_OUTLINE, MONITOR_SCREEN, MONITOR_NUMBER
+    global MONITOR_ACTIVE_SCREEN, MONITOR_ACTIVE_NUMBER, MONITOR_HOVER_SCREEN
+    global MONITOR_STAND, LINK_INACTIVE, LINK_SOFT, LINK_ACTIVE_SOFT
+    global LINK_HOVER_SOFT, MOON_COLOR, DARK_TITLE
+    if name not in THEMES:
+        name = "light"
+    THEME = name
+    c = THEMES[name]
+    PANEL_BG = c["panel"]
+    TEXT_COLOR = c["text"]
+    MUTED_COLOR = c["muted"]
+    BTN_BG = c["btn"]
+    BTN_BG_HOVER = c["btn_hover"]
+    BORDER_COLOR = c["border"]
+    TRACK_COLOR = c["track"]
+    ICON_COLOR = c["icon"]
+    FIELD_BG = c["field_bg"]
+    FIELD_FG = c["field_fg"]
+    ACCENT_HOVER = c["accent_hover"]
+    ACCENT_SOFT = c["accent_soft"]
+    ACCENT_SOFT_HOVER = c["accent_soft_hover"]
+    MONITOR_BODY = c["monitor_body"]
+    MONITOR_OUTLINE = c["monitor_outline"]
+    MONITOR_SCREEN = c["monitor_screen"]
+    MONITOR_NUMBER = c["monitor_number"]
+    MONITOR_ACTIVE_SCREEN = c["monitor_active_screen"]
+    MONITOR_ACTIVE_NUMBER = c["monitor_active_number"]
+    MONITOR_HOVER_SCREEN = c["monitor_hover_screen"]
+    MONITOR_STAND = c["monitor_stand"]
+    LINK_INACTIVE = c["link_inactive"]
+    LINK_SOFT = c["link_soft"]
+    LINK_ACTIVE_SOFT = c["link_active_soft"]
+    LINK_HOVER_SOFT = c["link_hover_soft"]
+    MOON_COLOR = c["moon"]
+    DARK_TITLE = c["dark_title"]
+
+def _apply_dark_titlebar(hwnd):
+    try:
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+            hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE,
+            ctypes.byref(ctypes.c_int(1 if DARK_TITLE else 0)),
+            ctypes.sizeof(ctypes.c_int))
+    except Exception:
+        pass
+
+def _apply_tk_theme_options():
+    if root_window is None:
+        return
+    try:
+        root_window.option_add("*Label.foreground", TEXT_COLOR)
+        root_window.option_add("*Label.background", PANEL_BG)
+        root_window.option_add("*Menu.background", PANEL_BG)
+        root_window.option_add("*Menu.foreground", TEXT_COLOR)
+        root_window.option_add("*Menu.activeBackground", BTN_BG_HOVER)
+        root_window.option_add("*Menu.activeForeground", TEXT_COLOR)
+    except Exception:
+        pass
+
 DEFAULT_ACCENT = "#d98a12"
 ACCENT = DEFAULT_ACCENT
 SUN_COLOR = "#f2a93b"
-MOON_COLOR = "#2f5fd0"
-BTN_BG = "#dcdce0"
-BTN_BG_HOVER = "#d0d0d6"
-TEXT_COLOR = "#222222"
+MOON_COLOR = THEMES["light"]["moon"]
 POPUP_W, POPUP_H = 316, 138
 HEADER_H = 46
 COLOR_HISTORY_MAX = 7
@@ -80,6 +201,8 @@ TRANSLATIONS = {
         "menu_panel_test": "Test Display Panel",
         "menu_autostart": "Run at Windows Startup",
         "menu_lang": "Language: English → Русский",
+        "menu_theme_dark": "Theme: Light → Dark",
+        "menu_theme_light": "Theme: Dark → Light",
         "menu_reset_dim": "Reset dimming",
         "menu_exit": "Exit",
         "dim": "Dim",
@@ -109,6 +232,8 @@ TRANSLATIONS = {
         "menu_panel_test": "Проверка матрицы",
         "menu_autostart": "Запускать при старте Windows",
         "menu_lang": "Язык: Русский → English",
+        "menu_theme_dark": "Тема: Светлая → Тёмная",
+        "menu_theme_light": "Тема: Тёмная → Светлая",
         "menu_reset_dim": "Сбросить затемнение",
         "menu_exit": "Выход",
         "dim": "Затемнение",
@@ -324,6 +449,8 @@ if _first_run:
     _cfg = {}
 
 LANG = _cfg.get("lang") if _cfg.get("lang") in TRANSLATIONS else detect_system_language()
+THEME = _cfg.get("theme") if _cfg.get("theme") in THEMES else "light"
+_apply_theme(THEME)
 accent_color = _normalize_hex_color(_cfg.get("accent_color"), DEFAULT_ACCENT)
 ACCENT = accent_color
 color_history = _sanitize_history(_cfg.get("color_history"), accent_color)
@@ -437,6 +564,7 @@ def save_config(clean_exit=False):
             for key, vals in monitor_values.items()
         },
         "lang": LANG,
+        "theme": THEME,
         "accent_color": accent_color,
         "color_history": color_history,
         "show_contrast": show_contrast,
@@ -504,6 +632,7 @@ def tk_thread_main():
 
     root_window = tk.Tk()
     root_window.withdraw()
+    _apply_tk_theme_options()
 
     try:
         for name in ("TkDefaultFont", "TkTextFont", "TkMenuFont", "TkHeadingFont",
@@ -583,6 +712,36 @@ def _ui_font(size, bold=True):
 def _ui_clear_photo_cache():
     _ui_photo_cache.clear()
 
+_eyedropper_asset_cache = {}
+
+def _resource_path(rel):
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, rel)
+
+def _eyedropper_asset_photo(size, hover=False):
+    size = max(8, int(round(size)))
+    key = ("eyeasset", size, bool(hover), THEME, accent_color if hover else "")
+    cached = _eyedropper_asset_cache.get(key)
+    if cached is not None:
+        return cached
+    try:
+        img = Image.open(_resource_path(os.path.join("assets", "eyedropper.png"))).convert("RGBA")
+        img = img.resize((size, size), Image.Resampling.LANCZOS)
+        draw = ImageDraw.Draw(img)
+        radius = max(2, int(round(size * 0.22)))
+        if hover:
+            draw.rounded_rectangle([0, 0, size - 1, size - 1], radius=radius,
+                                   outline=accent_color, width=max(1, int(round(size * 0.07))))
+        elif THEME == "dark":
+            draw.rounded_rectangle([0, 0, size - 1, size - 1], radius=radius,
+                                   outline=BORDER_COLOR, width=1)
+        from PIL import ImageTk
+        photo = ImageTk.PhotoImage(img)
+        _eyedropper_asset_cache[key] = photo
+        return photo
+    except Exception:
+        return None
+
 def is_autostart_enabled():
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, startup_registry_key, 0,
@@ -615,6 +774,22 @@ def toggle_language(icon, item):
     update_tray_icon()
     icon.update_menu()
     ui_call(rebuild_open_windows)
+
+def toggle_theme(icon, item):
+    global THEME
+    THEME = "dark" if THEME == "light" else "light"
+    schedule_save()
+    try:
+        icon.update_menu()
+    except Exception:
+        pass
+    ui_call(_apply_theme_and_rebuild)
+
+def _apply_theme_and_rebuild():
+    _apply_theme(THEME)
+    _apply_tk_theme_options()
+    _ui_clear_photo_cache()
+    rebuild_open_windows()
 
 def reset_dim_action(icon, item):
     ui_call(_reset_dim)
@@ -690,13 +865,13 @@ def set_accent_color(new_hex, record_history=True, persist=True):
         _push_color_to_history(normalized)
     if changed or record_history:
         update_tray_icon()
-        for sl in (brightness_slider_ref, night_slider_ref, contrast_slider_ref):
+        for sl in (brightness_slider_ref, night_slider_ref, contrast_slider_ref, dim_slider_ref):
             if sl is not None:
                 sl.draw()
         if palette_btn_redraw_ref:
             palette_btn_redraw_ref()
-        if _popup_refresh_ref:
-            _popup_refresh_ref()
+        if _popup_icons_ref:
+            _popup_icons_ref()
         if persist:
             schedule_save()
 
@@ -1173,6 +1348,7 @@ def restore_original_brightness(timeout=3.0):
 REAPPLY_DELAYS = (1.5, 5.0)
 _monitors_dirty = threading.Event()
 _popup_refresh_ref = None
+_popup_icons_ref = None
 
 def refresh_monitors():
     global MONITORS, MONITOR_BY_KEY, target, monitor_values, dim_values
@@ -1560,9 +1736,9 @@ def _render_contrast_photo(size=18, color="#444444"):
     _contrast_icon_cache[key] = photo
     return photo
 
-def draw_vector_contrast(canvas, x, y, color="#444444"):
+def draw_vector_contrast(canvas, x, y, color=None):
     size = int(round(18 * _ui_scale()))
-    photo = _render_contrast_photo(size, color=color)
+    photo = _render_contrast_photo(size, color=color or ICON_COLOR)
     canvas.create_image(x, y, image=photo, anchor="center")
 
 _dim_icon_cache = {}
@@ -1601,7 +1777,7 @@ def _render_dim_photo(size=18, color="#444444"):
 
 def draw_vector_dim(canvas, x, y):
     size = int(round(18 * _ui_scale()))
-    canvas.create_image(x, y, image=_render_dim_photo(size), anchor="center")
+    canvas.create_image(x, y, image=_render_dim_photo(size, color=ICON_COLOR), anchor="center")
 
 def _gear_photo(size, color):
     key = ("gear", size, color)
@@ -1776,7 +1952,9 @@ def _render_eyedropper_photo(size=24, color="#444444"):
 
 def draw_vector_eyedropper(canvas, x, y, color=DEFAULT_ACCENT):
     size = int(round(26 * _ui_scale()))
-    photo = _render_eyedropper_photo(size, color=color)
+    photo = _eyedropper_asset_photo(size)
+    if photo is None:
+        photo = _render_eyedropper_photo(size, color=color)
     canvas.create_image(x, y, image=photo, anchor="center")
 
 def _sample_cursor_rgb():
@@ -1825,12 +2003,13 @@ def close_popup():
     global brightness_label_ref, night_label_ref, contrast_label_ref
     global mode_btn_redraw_ref, palette_btn_redraw_ref
     global mini_map_canvas_ref, target_name_ref, target_sub_ref, all_link_ref
-    global _popup_refresh_ref, _mini_hover_key
+    global _popup_refresh_ref, _popup_icons_ref, _mini_hover_key
     global dim_slider_ref, dim_label_ref
     close_color_picker()
     _hide_monitor_outline()
     _mini_hover_key = None
     _popup_refresh_ref = None
+    _popup_icons_ref = None
     mini_map_canvas_ref = None
     target_name_ref = None
     target_sub_ref = None
@@ -1952,6 +2131,7 @@ def _show_color_picker_ui():
         ctypes.windll.dwmapi.DwmSetWindowAttribute(
             hwnd, DWMWA_WINDOW_CORNER_PREFERENCE,
             ctypes.byref(ctypes.c_int(2)), ctypes.sizeof(ctypes.c_int))
+        _apply_dark_titlebar(hwnd)
     except Exception:
         pass
 
@@ -1962,12 +2142,12 @@ def _show_color_picker_ui():
     top_row.pack(anchor="w")
 
     spec_canvas = tk.Canvas(top_row, width=spec_w, height=spec_h,
-                           highlightthickness=1, highlightbackground="#c4c4cc",
+                           highlightthickness=1, highlightbackground=BORDER_COLOR,
                            bg=PANEL_BG, cursor="crosshair")
     spec_canvas.pack(side=tk.LEFT)
 
     lum_canvas = tk.Canvas(top_row, width=lum_w, height=spec_h,
-                          highlightthickness=1, highlightbackground="#c4c4cc",
+                          highlightthickness=1, highlightbackground=BORDER_COLOR,
                           bg=PANEL_BG, cursor="hand2")
     lum_canvas.pack(side=tk.LEFT, padx=(int(8 * scale), 0))
 
@@ -2076,7 +2256,7 @@ def _show_color_picker_ui():
     right_col.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(int(10 * scale), 0))
 
     tk.Label(right_col, text=t("color_recent"), font=("Segoe UI", 8),
-             fg="#555555", bg=PANEL_BG).pack(anchor="w", pady=(0, int(4 * scale)))
+             fg=MUTED_COLOR, bg=PANEL_BG).pack(anchor="w", pady=(0, int(4 * scale)))
 
     history_frame = tk.Frame(right_col, bg=PANEL_BG)
     history_frame.pack(anchor="w")
@@ -2091,7 +2271,7 @@ def _show_color_picker_ui():
                        bg=PANEL_BG, highlightthickness=0, cursor="hand2")
         sw.pack(side=tk.LEFT, padx=(0, int(4 * scale)))
         sw.create_rectangle(0, 0, int(20 * scale), int(20 * scale), fill=col,
-                            outline="#222222" if col == state["hex"] else "#b8b8c0", width=1)
+                            outline=TEXT_COLOR if col == state["hex"] else BORDER_COLOR, width=1)
         sw.bind("<Button-1>", lambda e, c=col: select_history_color(c))
 
     controls_row = tk.Frame(right_col, bg=PANEL_BG)
@@ -2111,7 +2291,7 @@ def _show_color_picker_ui():
     def _paint_swatch(hex_col):
         swatch_canvas.delete("all")
         swatch_canvas.create_rectangle(0, 0, swatch_sz - 1, swatch_sz - 1,
-                                       fill=hex_col, outline="#9e9ea6", width=1)
+                                       fill=hex_col, outline=BORDER_COLOR, width=1)
 
     def sync_from_hex_string(raw_text, apply_preview=True):
         extracted = _extract_hex_code(raw_text)
@@ -2134,7 +2314,7 @@ def _show_color_picker_ui():
 
     hex_var.trace_add("write", on_hex_var_change)
 
-    hex_border = tk.Frame(controls_row, bg="#c4c4cc", padx=1, pady=1,
+    hex_border = tk.Frame(controls_row, bg=BORDER_COLOR, padx=1, pady=1,
                           width=int(78 * scale), height=ctrl_h)
     hex_border.pack(side=tk.LEFT)
     hex_border.pack_propagate(False)
@@ -2143,13 +2323,13 @@ def _show_color_picker_ui():
         hex_border,
         textvariable=hex_var,
         font=("Segoe UI", 8),
-        fg="#333333",
-        bg="#ffffff",
-        readonlybackground="#ffffff",
+        fg=FIELD_FG,
+        bg=FIELD_BG,
+        readonlybackground=FIELD_BG,
         relief="flat",
         bd=0,
         justify="center",
-        insertbackground="#222222",
+        insertbackground=TEXT_COLOR,
         highlightthickness=0,
         exportselection=True,
     )
@@ -2255,8 +2435,13 @@ def _show_color_picker_ui():
 
     def draw_eye_btn(hover=False):
         eye_canvas.delete("all")
+        photo = _eyedropper_asset_photo(ctrl_h, hover or state["sampling"])
+        if photo is not None:
+            eye_canvas.create_image(ctrl_h // 2, ctrl_h // 2,
+                                    image=photo, anchor="center")
+            return
         if state["sampling"]:
-            col = "#efd29a" if hover else "#f6dfb8"
+            col = ACCENT_SOFT_HOVER if hover else ACCENT_SOFT
         else:
             col = BTN_BG_HOVER if hover else BTN_BG
         draw_round_rect(eye_canvas, ctrl_h, ctrl_h, col, radius=6)
@@ -2449,6 +2634,7 @@ def _show_about_ui():
         ctypes.windll.dwmapi.DwmSetWindowAttribute(
             hwnd, DWMWA_WINDOW_CORNER_PREFERENCE,
             ctypes.byref(ctypes.c_int(2)), ctypes.sizeof(ctypes.c_int))
+        _apply_dark_titlebar(hwnd)
     except Exception:
         pass
 
@@ -2462,7 +2648,7 @@ def _show_about_ui():
 
     tk.Label(frame, text=f"Eyedim {APP_VERSION}", font=("Segoe UI", 11, "bold"),
              bg=PANEL_BG).pack(anchor="w")
-    tk.Label(frame, text=t("about_desc"), font=("Segoe UI", 8), fg="#555555",
+    tk.Label(frame, text=t("about_desc"), font=("Segoe UI", 8), fg=MUTED_COLOR,
              bg=PANEL_BG, justify="left", wraplength=int(230 * scale)).pack(anchor="w", pady=(2, 6))
     tk.Label(frame, text=t("about_author"), font=("Segoe UI", 8),
              bg=PANEL_BG, justify="left").pack(anchor="w", pady=(0, 4))
@@ -2470,21 +2656,21 @@ def _show_about_ui():
     site_row = tk.Frame(frame, bg=PANEL_BG)
     site_row.pack(anchor="w", pady=(0, 4))
     tk.Label(site_row, text=f"{t('about_site')}: ", font=("Segoe UI", 8),
-             fg="#555555", bg=PANEL_BG).pack(side="left")
+             fg=MUTED_COLOR, bg=PANEL_BG).pack(side="left")
     site_link = tk.Label(site_row, text="proyarik.github.io/eyedim",
                          font=("Segoe UI", 8, "underline"), fg=accent_color,
                          bg=PANEL_BG, cursor="hand2")
     site_link.pack(side="left")
     site_link.bind("<Button-1>", lambda e: webbrowser.open(PROJECT_URL))
-    site_link.bind("<Enter>", lambda e: site_link.config(fg="#b06f0c"))
+    site_link.bind("<Enter>", lambda e: site_link.config(fg=ACCENT_HOVER))
     site_link.bind("<Leave>", lambda e: site_link.config(fg=accent_color))
 
-    tk.Label(frame, text=t("about_license"), font=("Segoe UI", 7), fg="#777777",
+    tk.Label(frame, text=t("about_license"), font=("Segoe UI", 7), fg=MUTED_COLOR,
              bg=PANEL_BG, justify="left").pack(anchor="w", pady=(0, 6))
     tk.Label(frame, text=t("about_support"), font=("Segoe UI", 8, "bold"),
              bg=PANEL_BG).pack(anchor="w", pady=(2, 2))
 
-    qr_lbl = tk.Label(frame, text="...", font=("Segoe UI", 7), fg="#777777", bg=PANEL_BG)
+    qr_lbl = tk.Label(frame, text="...", font=("Segoe UI", 7), fg=MUTED_COLOR, bg=PANEL_BG)
     qr_lbl.pack()
 
     def show_qr(data):
@@ -2582,7 +2768,7 @@ class ThinSlider(tk.Canvas):
                                   fill=accent_color, outline="")
         if pos < w - margin:
             self.create_rectangle(pos, line_y - 1, w - margin, line_y + 1,
-                                  fill="#cccccc", outline="")
+                                  fill=TRACK_COLOR, outline="")
 
         thumb_px = int(16 * self._scale)
         self.create_image(pos, line_y,
@@ -2758,21 +2944,21 @@ def _monitor_photo(m, bw, bh, active, hover):
 
         if active:
             outline = accent_color
-            screen = "#f5d7a4"
-            number = "#8f5206"
+            screen = MONITOR_ACTIVE_SCREEN
+            number = MONITOR_ACTIVE_NUMBER
             ring = 1.5 * k
         elif hover:
             outline = accent_color
-            screen = "#f9e8cd"
+            screen = MONITOR_HOVER_SCREEN
             number = accent_color
             ring = 1.3 * k
         else:
-            outline = "#b3b4bd"
-            screen = "#e3e4eb"
-            number = "#7c7d86"
+            outline = MONITOR_OUTLINE
+            screen = MONITOR_SCREEN
+            number = MONITOR_NUMBER
             ring = 1.1 * k
 
-        stand_col = "#b7b8c1"
+        stand_col = MONITOR_STAND
         base_w = max(6.0, body_w / k * 0.55) * k
         d.rounded_rectangle([cx - base_w / 2.0, base_y - 1.8 * k,
                              cx + base_w / 2.0, base_y + 0.4 * k],
@@ -2784,7 +2970,7 @@ def _monitor_photo(m, bw, bh, active, hover):
 
         radius = max(1.2, min(2.6, body_h / k * 0.13)) * k
         d.rounded_rectangle([x0, y0, x1, y1], radius=radius,
-                            fill="#ffffff", outline=outline,
+                            fill=MONITOR_BODY, outline=outline,
                             width=max(1, int(round(ring))))
         inset_x = max(1.0, body_w / k * 0.045) * k
         inset_top = max(1.0, body_h / k * 0.07) * k
@@ -2891,8 +3077,8 @@ def _all_link_photo(w, h, active, hover):
     key = ("link", w, h, active, hover, accent_color, n)
 
     def paint(d, k):
-        col = accent_color if (active or hover) else "#9697a1"
-        soft = "#f5d7a4" if active else ("#f9e8cd" if hover else "#e3e4eb")
+        col = accent_color if (active or hover) else LINK_INACTIVE
+        soft = LINK_ACTIVE_SOFT if active else (LINK_HOVER_SOFT if hover else LINK_SOFT)
         lw = max(1, int(round(1.4 * s * k)))
 
         def U(v):
@@ -2932,7 +3118,7 @@ def _all_link_photo(w, h, active, hover):
             bw = U(ww)
             bh = U(hh)
             d.rounded_rectangle([x0, yy0, x0 + bw, yy0 + bh],
-                                radius=U(1.3), fill="#ffffff", outline=col,
+                                radius=U(1.3), fill=MONITOR_BODY, outline=col,
                                 width=max(1, int(round(s * k))))
             d.rounded_rectangle([x0 + U(1.0), yy0 + U(1.0),
                                  x0 + bw - U(1.0), yy0 + bh - U(2.0)],
@@ -3048,6 +3234,10 @@ def _on_map_click(event):
     if not key:
         return
     _set_target("all" if key == target else key)
+
+def _redraw_header_icons():
+    _draw_all_link()
+    _draw_mini_map()
 
 def _refresh_target_ui():
     show_text = (target != "all")
@@ -3301,7 +3491,7 @@ def _show_popup_ui():
                                bg=PANEL_BG, anchor="w", justify="left")
     target_name_ref.pack(anchor="w")
     target_sub_ref = tk.Label(text_box, text=_target_subtitle(),
-                              font=("Segoe UI", 7), fg="#7a7a80",
+                              font=("Segoe UI", 7), fg=MUTED_COLOR,
                               bg=PANEL_BG, anchor="w", justify="left")
     target_sub_ref.pack(anchor="w")
 
@@ -3313,6 +3503,7 @@ def _show_popup_ui():
     all_link_ref.bind("<Leave>", _on_link_leave)
 
     _popup_refresh_ref = _refresh_target_ui
+    _popup_icons_ref = _redraw_header_icons
     win.bind("<Key>", _popup_key)
 
     canvas_sun = tk.Canvas(frame, width=int(26 * scale), height=int(22 * scale),
@@ -3401,14 +3592,9 @@ def _show_popup_ui():
         draw_round_rect(btn_canvas, w, h, bg_col)
 
         label = t("mode_default") if preset_active else t("mode_user")
-        text_id = btn_canvas.create_text(w / 2 + int(10 * scale), h / 2, text=label,
-                                         fill=TEXT_COLOR, font=("Segoe UI", 9),
-                                         anchor="center")
-        bbox = btn_canvas.bbox(text_id)
-        icon_x = max(float(14 * scale), (bbox[0] - int(13 * scale))) if bbox else (w / 2 - int(46 * scale))
-        icon_y = h / 2
-
-        draw_vector_gear(btn_canvas, icon_x, icon_y)
+        btn_canvas.create_text(w / 2, h / 2, text=label,
+                               fill=TEXT_COLOR, font=("Segoe UI", 9),
+                               anchor="center")
 
     btn_canvas.bind("<Configure>", lambda e: draw_rounded_btn(current_bg()))
     btn_canvas.bind("<Enter>", lambda e: draw_rounded_btn(current_hover_bg()))
@@ -3451,7 +3637,7 @@ def _show_popup_ui():
     def draw_toggle(hover=False):
         tog_canvas.delete("all")
         if show_contrast:
-            col = "#efd29a" if hover else "#f6dfb8"
+            col = ACCENT_SOFT_HOVER if hover else ACCENT_SOFT
         else:
             col = BTN_BG_HOVER if hover else BTN_BG
         draw_round_rect(tog_canvas, int(30 * scale), int(30 * scale), col)
@@ -3957,6 +4143,7 @@ tray_icon_ref = pystray.Icon(
         pystray.MenuItem(lambda item: t("menu_autostart"), toggle_autostart,
                          checked=lambda item: is_autostart_enabled()),
         pystray.MenuItem(lambda item: t("menu_lang"), toggle_language),
+        pystray.MenuItem(lambda item: t("menu_theme_dark" if THEME == "light" else "menu_theme_light"), toggle_theme),
         pystray.MenuItem(lambda item: t("menu_reset_dim"), reset_dim_action),
         pystray.Menu.SEPARATOR,
         pystray.MenuItem(lambda item: t("menu_exit"), quit_app)
