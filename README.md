@@ -49,10 +49,10 @@ The app starts in the system tray. Left-click the tray icon to open the settings
 
 ```bash
 pip install pyinstaller
-py -3.13 -m PyInstaller --noconsole --onefile --add-data "assets;assets" --upx-dir=. --upx-exclude=vcruntime140.dll eyedim.pyw
+py -3.13 -m PyInstaller --noconsole --onefile --icon "icon.ico" --add-data "assets;assets" --add-data "icon.ico;." --upx-dir=. --upx-exclude=vcruntime140.dll eyedim.pyw
 ```
 
-> The `assets/` folder (including `assets/eyedropper.png`) must remain next to `eyedim.pyw` when running from source; `--add-data` bundles it into the `.exe`.
+> The `assets/` folder and `icon.ico` must remain next to `eyedim.pyw` when running from source; the build flags bundle both into the `.exe`.
 
 > **Note:** The build was tested with **Python 3.13** and **[UPX 5.2.1](https://github.com/upx/upx/releases/tag/v5.2.1)**.
 >

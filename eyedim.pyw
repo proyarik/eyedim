@@ -76,7 +76,7 @@ THEMES = {
     },
     "dark": {
         "panel": "#1e1f23", "text": "#e8e9ee", "muted": "#9a9ca6",
-        "btn": "#2c2e34", "btn_hover": "#3a3d45", "border": "#3b3d45",
+        "btn": "#363941", "btn_hover": "#454952", "border": "#3b3d45",
         "track": "#4a4d56", "icon": "#c7c9d2",
         "field_bg": "#15161a", "field_fg": "#e8e9ee",
         "accent_hover": "#f0b14a", "accent_soft": "#4a3517",
@@ -368,6 +368,15 @@ def read_all_brightness():
     except Exception:
         return []
 
+def _valid_original_brightness(value):
+    try:
+        value = int(value)
+    except Exception:
+        return None
+    if 1 <= value <= 100:
+        return value
+    return None
+
 def _monitor_interface_id(device_name):
     try:
         dev = win32api.EnumDisplayDevices(device_name, 0, 1)
@@ -531,19 +540,20 @@ if not _need_orig and isinstance(_orig, dict):
     for _m in MONITORS:
         val = _orig.get(_m["key"])
         try:
-            original_brightness[_m["key"]] = int(val) if val is not None else None
+            original_brightness[_m["key"]] = _valid_original_brightness(val)
         except Exception:
             original_brightness[_m["key"]] = None
 elif not _need_orig and isinstance(_orig, list):
     for _m in MONITORS:
         idx = _m.get("sbc_index", _m["index"])
         val = _orig[idx] if 0 <= idx < len(_orig) else None
-        original_brightness[_m["key"]] = val
+        original_brightness[_m["key"]] = _valid_original_brightness(val)
 else:
     _raw = read_all_brightness()
     for _m in MONITORS:
         idx = _m.get("sbc_index", _m["index"])
-        original_brightness[_m["key"]] = _raw[idx] if 0 <= idx < len(_raw) else None
+        original_brightness[_m["key"]] = _valid_original_brightness(
+            _raw[idx] if 0 <= idx < len(_raw) else None)
 
 _reapply_timer = None
 mode_btn_redraw_ref = None
@@ -632,6 +642,10 @@ def tk_thread_main():
 
     root_window = tk.Tk()
     root_window.withdraw()
+    try:
+        root_window.iconbitmap(_resource_path("icon.ico"))
+    except Exception:
+        pass
     _apply_tk_theme_options()
 
     try:
@@ -712,32 +726,29 @@ def _ui_font(size, bold=True):
 def _ui_clear_photo_cache():
     _ui_photo_cache.clear()
 
-_eyedropper_asset_cache = {}
+_feather_photo_cache = {}
 
 def _resource_path(rel):
     base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     return os.path.join(base, rel)
 
-def _eyedropper_asset_photo(size, hover=False):
+def _feather_photo(size, color=None):
+    from PIL import ImageColor
     size = max(8, int(round(size)))
-    key = ("eyeasset", size, bool(hover), THEME, accent_color if hover else "")
-    cached = _eyedropper_asset_cache.get(key)
+    color = color or ICON_COLOR
+    key = ("feather", size, color)
+    cached = _feather_photo_cache.get(key)
     if cached is not None:
         return cached
     try:
-        img = Image.open(_resource_path(os.path.join("assets", "eyedropper.png"))).convert("RGBA")
-        img = img.resize((size, size), Image.Resampling.LANCZOS)
-        draw = ImageDraw.Draw(img)
-        radius = max(2, int(round(size * 0.22)))
-        if hover:
-            draw.rounded_rectangle([0, 0, size - 1, size - 1], radius=radius,
-                                   outline=accent_color, width=max(1, int(round(size * 0.07))))
-        elif THEME == "dark":
-            draw.rounded_rectangle([0, 0, size - 1, size - 1], radius=radius,
-                                   outline=BORDER_COLOR, width=1)
+        glyph = Image.open(_resource_path(os.path.join("assets", "feather.png"))).convert("RGBA")
+        glyph = glyph.resize((size, size), Image.Resampling.LANCZOS)
+        alpha = glyph.getchannel("A")
+        tint = Image.new("RGBA", (size, size), ImageColor.getrgb(color) + (255,))
+        tint.putalpha(alpha)
         from PIL import ImageTk
-        photo = ImageTk.PhotoImage(img)
-        _eyedropper_asset_cache[key] = photo
+        photo = ImageTk.PhotoImage(tint)
+        _feather_photo_cache[key] = photo
         return photo
     except Exception:
         return None
@@ -818,8 +829,8 @@ def update_tray_icon():
     if not tray_icon_ref:
         return
     icon_key = (current_brightness, accent_color)
-    if icon_key != _tray_last_icon_key:
-        tray_icon_ref.icon = create_text_icon(current_brightness)
+    if _tray_last_icon_key is None:
+        tray_icon_ref.icon = create_app_icon()
         _tray_last_icon_key = icon_key
     b_val = current_brightness
     nl_val = current_night_light
@@ -861,6 +872,11 @@ def set_accent_color(new_hex, record_history=True, persist=True):
     changed = normalized != accent_color
     accent_color = normalized
     ACCENT = normalized
+    try:
+        for _w in _monitor_outline_wins:
+            _w.configure(bg=normalized)
+    except Exception:
+        pass
     if record_history:
         _push_color_to_history(normalized)
     if changed or record_history:
@@ -1332,7 +1348,7 @@ def restore_original_brightness(timeout=3.0):
 
     def work():
         for key, v in vals.items():
-            if v is None:
+            if v is None or v <= 0 or v > 100:
                 continue
             m = MONITOR_BY_KEY.get(key)
             idx = m.get("sbc_index", m["index"]) if m else 0
@@ -1365,7 +1381,8 @@ def refresh_monitors():
         if m["key"] not in original_brightness:
             try:
                 got = sbc.get_brightness(display=m.get("sbc_index", m["index"]))
-                original_brightness[m["key"]] = int(got[0]) if got else None
+                original_brightness[m["key"]] = _valid_original_brightness(
+                    got[0] if got else None)
             except Exception:
                 original_brightness[m["key"]] = None
     MONITORS = new
@@ -1627,6 +1644,13 @@ def _get_font(size):
         else:
             _font_cache[size] = ImageFont.load_default()
     return _font_cache[size]
+
+def create_app_icon():
+    try:
+        img = Image.open(_resource_path("icon.ico")).convert("RGBA")
+        return img.resize((64, 64), Image.Resampling.LANCZOS)
+    except Exception:
+        return create_text_icon(current_brightness)
 
 def create_text_icon(brightness_val):
     image = Image.new('RGBA', (64, 64), (0, 0, 0, 0))
@@ -1952,7 +1976,7 @@ def _render_eyedropper_photo(size=24, color="#444444"):
 
 def draw_vector_eyedropper(canvas, x, y, color=DEFAULT_ACCENT):
     size = int(round(26 * _ui_scale()))
-    photo = _eyedropper_asset_photo(size)
+    photo = _feather_photo(size, color=color)
     if photo is None:
         photo = _render_eyedropper_photo(size, color=color)
     canvas.create_image(x, y, image=photo, anchor="center")
@@ -2118,6 +2142,10 @@ def _show_color_picker_ui():
     color_picker_window = win
     win.withdraw()
     win.title(t("color_dialog_title"))
+    try:
+        win.iconbitmap(_resource_path(os.path.join("assets", "feather.ico")))
+    except Exception:
+        pass
     win.minsize(int(310 * scale), 1)
     win.attributes("-topmost", True)
     win.resizable(False, False)
@@ -2435,17 +2463,18 @@ def _show_color_picker_ui():
 
     def draw_eye_btn(hover=False):
         eye_canvas.delete("all")
-        photo = _eyedropper_asset_photo(ctrl_h, hover or state["sampling"])
-        if photo is not None:
-            eye_canvas.create_image(ctrl_h // 2, ctrl_h // 2,
-                                    image=photo, anchor="center")
-            return
         if state["sampling"]:
             col = ACCENT_SOFT_HOVER if hover else ACCENT_SOFT
         else:
             col = BTN_BG_HOVER if hover else BTN_BG
         draw_round_rect(eye_canvas, ctrl_h, ctrl_h, col, radius=6)
-        draw_vector_eyedropper(eye_canvas, ctrl_h // 2, ctrl_h // 2, color=state["hex"])
+        photo = _feather_photo(int(round(ctrl_h * 0.52)), TEXT_COLOR)
+        if photo is not None:
+            eye_canvas.create_image(ctrl_h // 2, ctrl_h // 2,
+                                    image=photo, anchor="center")
+        else:
+            draw_vector_eyedropper(eye_canvas, ctrl_h // 2, ctrl_h // 2,
+                                   color=TEXT_COLOR)
 
     def update_live_preview(hex_col, sync_entry=True):
         state["hex"] = hex_col
@@ -2622,6 +2651,10 @@ def _show_about_ui():
     about_window = win
     win.withdraw()
     win.title(f"Eyedim {APP_VERSION}")
+    try:
+        win.iconbitmap(_resource_path("icon.ico"))
+    except Exception:
+        pass
     win.geometry(f"{int(260 * scale)}x{int(304 * scale)}")
     win.attributes("-topmost", True)
     win.resizable(False, False)
@@ -2753,7 +2786,7 @@ class ThinSlider(tk.Canvas):
         w = self.winfo_width()
         h = self.winfo_height()
 
-        thumb_size = int(16 * self._scale)
+        thumb_size = int(12 * self._scale)
         margin = thumb_size // 2 + int(2 * self._scale)
         line_y = h // 2
         inner_w = w - 2 * margin
@@ -2770,13 +2803,13 @@ class ThinSlider(tk.Canvas):
             self.create_rectangle(pos, line_y - 1, w - margin, line_y + 1,
                                   fill=TRACK_COLOR, outline="")
 
-        thumb_px = int(16 * self._scale)
+        thumb_px = int(12 * self._scale)
         self.create_image(pos, line_y,
                           image=_thumb_photo(thumb_px, accent_color),
                           anchor="center")
     def _update_from_event(self, event):
         w = self.winfo_width()
-        thumb_size = int(16 * self._scale)
+        thumb_size = int(12 * self._scale)
         margin = thumb_size // 2 + int(2 * self._scale)
         inner_w = w - 2 * margin
         if inner_w <= 0:
@@ -4134,7 +4167,7 @@ def stop_wheel_control():
 
 tray_icon_ref = pystray.Icon(
     "Eyedim",
-    create_text_icon(current_brightness),
+    create_app_icon(),
     f"Eyedim {APP_VERSION} — Brightness: {current_brightness}%",
     pystray.Menu(
         pystray.MenuItem(lambda item: t("menu_settings"), show_popup, default=True),
