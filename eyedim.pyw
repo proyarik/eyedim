@@ -472,6 +472,8 @@ if _first_run:
 
 LANG = _cfg.get("lang") if _cfg.get("lang") in TRANSLATIONS else detect_system_language()
 THEME = _cfg.get("theme") if _cfg.get("theme") in THEMES else "light"
+if "--dark" in sys.argv:
+    THEME = "dark"
 _apply_theme(THEME)
 accent_color = _normalize_hex_color(_cfg.get("accent_color"), DEFAULT_ACCENT)
 ACCENT = accent_color
@@ -4204,5 +4206,17 @@ request_gamma_static()
 start_display_watcher()
 save_config()
 ui_call(_rebuild_dim_overlays)
+
+if "--show" in sys.argv:
+    def _show_startup_popup():
+        try:
+            if popup_window is None:
+                _show_popup_ui()
+        except Exception:
+            pass
+    try:
+        root_window.after(1200, _show_startup_popup)
+    except Exception:
+        pass
 
 tray_icon_ref.run()
