@@ -1,4 +1,17 @@
 import pystray
+try:
+    from pystray._util import win32 as _pystray_win32
+    _pystray_cwmfe = _pystray_win32.ChangeWindowMessageFilterEx
+
+    def _safe_change_window_message_filter_ex(*args, **kwargs):
+        try:
+            return _pystray_cwmfe(*args, **kwargs)
+        except Exception:
+            return None
+
+    _pystray_win32.ChangeWindowMessageFilterEx = _safe_change_window_message_filter_ex
+except Exception:
+    pass
 from PIL import Image, ImageDraw, ImageFont
 import tkinter as tk
 import tkinter.font as tkfont
