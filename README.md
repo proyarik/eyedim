@@ -12,6 +12,7 @@ Small Windows utility to control display **brightness**, **night light**, **cont
 - Per-monitor targeting: all adjustments apply to every display by default; click a display on the popup mini-map to adjust only that one (the choice is remembered), click the linked-monitors icon on the right to go back to "all monitors". If the displays differ, "all monitors" shows the maximum value marked with `≈`, and moving a slider applies that value to every display
 - Accent color picker for sliders and the tray icon (Excel-style spectrum, luminance wheel control, HEX input/copy/paste, screen eyedropper, and recent colors history saved in `%APPDATA%\Eyedim\config.json`)
 - "User" and "Default" preset modes
+- Light and graphite dark themes, switched from the tray menu and remembered between launches; 3+ displays are arranged in a compact two-row grid in the popup selector
 - Display panel & dead pixel test from the tray menu across all monitors at once (solid black, white, red, green, blue, and gray screens, three grid densities, and a test card; temporarily uses neutral gamma for accurate inspection; click/`Space`/`→` next, right-click/`←` back, `Esc` exit)
 - Autostart with Windows
 - English / Russian interface
@@ -25,7 +26,7 @@ Small Windows utility to control display **brightness**, **night light**, **cont
 
 [![Download eyedim.exe](https://img.shields.io/badge/Download-eyedim.exe-brightgreen?style=for-the-badge&logo=windows)](https://github.com/proyarik/eyedim/releases/latest)
 
-Latest version: **v2.2.0** (standalone `.exe` is around ~19.5 MB because it bundles the Python runtime and required libraries).
+Latest version: **v2.3.0** (standalone `.exe` is around ~20 MB because it bundles the Python runtime and required libraries).
 
 ## Installation
 

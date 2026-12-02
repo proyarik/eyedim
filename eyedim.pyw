@@ -137,7 +137,7 @@ try:
 except Exception:
     pass
 
-APP_VERSION = "v2.2.0"
+APP_VERSION = "v2.3.0"
 DONATE_URL = "https://your-donation-link.com"
 PROJECT_URL = "https://proyarik.github.io/eyedim/"
 
