@@ -366,7 +366,9 @@ def target_values():
     return all_values if target == "all" else monitor_values[target]
 
 def target_dim():
-    return dim_all if target == "all" else dim_values.get(target, 0)
+    if target == "all":
+        return max(dim_values.values()) if dim_values else 0
+    return dim_values.get(target, 0)
 
 def effective_contrast():
     return current_contrast if show_contrast else 50
