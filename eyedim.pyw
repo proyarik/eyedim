@@ -18,6 +18,7 @@ import urllib.parse
 import io
 import json
 import re
+import hashlib
 import time
 import functools
 from array import array
@@ -62,6 +63,7 @@ BTN_BG = "#dcdce0"
 BTN_BG_HOVER = "#d0d0d6"
 TEXT_COLOR = "#222222"
 POPUP_W, POPUP_H = 316, 138
+HEADER_H = 38
 COLOR_HISTORY_MAX = 7
 
 GAMMA_GREEN_MIN = 0.70
@@ -214,7 +216,7 @@ def _clamp(v, default):
 
 def load_config():
     try:
-        with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+        with open(CONFIG_PATH, "r", encoding="utf-8-sig") as f:
             data = json.load(f)
         return data if isinstance(data, dict) else None
     except Exception:
@@ -233,6 +235,81 @@ def read_all_brightness():
     except Exception:
         return []
 
+def _monitor_interface_id(device_name):
+    try:
+        dev = win32api.EnumDisplayDevices(device_name, 0, 1)
+        return dev.DeviceID or device_name
+    except Exception:
+        return device_name
+
+def _monitor_friendly_name(device_name):
+    try:
+        dev = win32api.EnumDisplayDevices(device_name, 0, 0)
+        name = (dev.DeviceString or "").strip()
+        return name or device_name
+    except Exception:
+        return device_name
+
+def _monitor_key(iface_id):
+    return hashlib.sha1(iface_id.encode("utf-8", "ignore")).hexdigest()[:10]
+
+def enumerate_monitors():
+    monitors = []
+    try:
+        for handle, _dc, rect in win32api.EnumDisplayMonitors():
+            info = win32api.GetMonitorInfo(handle.handle)
+            device = info.get("Device", "")
+            iface = _monitor_interface_id(device)
+            monitors.append({
+                "key": _monitor_key(iface),
+                "iface": iface,
+                "device": device,
+                "name": _monitor_friendly_name(device),
+                "rect": (int(rect[0]), int(rect[1]), int(rect[2]), int(rect[3])),
+                "hmon": handle.handle,
+                "primary": bool(info.get("Flags", 0) & 1),
+            })
+    except Exception:
+        monitors = []
+    if not monitors:
+        try:
+            w = ctypes.windll.user32.GetSystemMetrics(0) or 1920
+            h = ctypes.windll.user32.GetSystemMetrics(1) or 1080
+            monitors.append({
+                "key": _monitor_key("primary"),
+                "iface": "primary",
+                "device": r"\\.\DISPLAY1",
+                "name": "Display",
+                "rect": (0, 0, w, h),
+                "hmon": None,
+                "primary": True,
+            })
+        except Exception:
+            return []
+    monitors.sort(key=lambda m: (0 if m["primary"] else 1, m["rect"][1], m["rect"][0]))
+    for i, m in enumerate(monitors):
+        m["index"] = i
+    return monitors
+
+def _assign_sbc_indices(monitors):
+    try:
+        infos = sbc.list_monitors_info()
+    except Exception:
+        infos = []
+    for m in monitors:
+        m["sbc_index"] = m["index"]
+        for info in infos:
+            uid = str(info.get("serial") or "")
+            if uid and uid in m.get("iface", ""):
+                try:
+                    m["sbc_index"] = int(info.get("index"))
+                except Exception:
+                    pass
+                name = (info.get("name") or "").strip()
+                if name and name != "Generic PnP Monitor":
+                    m["name"] = name
+                break
+
 _cfg = load_config()
 _first_run = _cfg is None
 if _first_run:
@@ -243,32 +320,68 @@ accent_color = _normalize_hex_color(_cfg.get("accent_color"), DEFAULT_ACCENT)
 ACCENT = accent_color
 color_history = _sanitize_history(_cfg.get("color_history"), accent_color)
 
-_user = _cfg.get("user")
-if not (isinstance(_user, (list, tuple)) and len(_user) == 3):
-    _user = DEFAULT_PRESET
-saved_brightness, saved_night_light, saved_contrast = (
-    _clamp(v, d) for v, d in zip(_user, DEFAULT_PRESET))
+_all = _cfg.get("all")
+if not (isinstance(_all, (list, tuple)) and len(_all) == 3):
+    _all = _cfg.get("user")
+if not (isinstance(_all, (list, tuple)) and len(_all) == 3):
+    _all = DEFAULT_PRESET
+all_values = [_clamp(v, d) for v, d in zip(_all, DEFAULT_PRESET)]
 
-preset_active = True if _first_run else (_cfg.get("mode", "default") != "user")
+MONITORS = enumerate_monitors()
+_assign_sbc_indices(MONITORS)
+MONITOR_BY_KEY = {m["key"]: m for m in MONITORS}
+
+_saved_monitors = _cfg.get("monitors")
+if not isinstance(_saved_monitors, dict):
+    _saved_monitors = {}
+monitor_values = {}
+for _m in MONITORS:
+    _rec = _saved_monitors.get(_m["key"])
+    _vals = _rec.get("values") if isinstance(_rec, dict) else None
+    if not (isinstance(_vals, (list, tuple)) and len(_vals) == 3):
+        _vals = all_values
+    monitor_values[_m["key"]] = [_clamp(v, d) for v, d in zip(_vals, DEFAULT_PRESET)]
+
+target = _cfg.get("target")
+if target not in monitor_values:
+    target = "all"
+
+preset_active = False
+preset_snapshot = None
 show_contrast = bool(_cfg.get("show_contrast", False))
+
+def target_values():
+    return all_values if target == "all" else monitor_values[target]
 
 def effective_contrast():
     return current_contrast if show_contrast else 50
 
 def popup_height():
-    return POPUP_H if show_contrast else POPUP_H - 24
-if preset_active:
-    current_brightness, current_night_light, current_contrast = DEFAULT_PRESET
-else:
-    current_brightness = saved_brightness
-    current_night_light = saved_night_light
-    current_contrast = saved_contrast
+    base = POPUP_H + HEADER_H
+    return base if show_contrast else base - 24
+
+current_brightness, current_night_light, current_contrast = target_values()
 
 _orig = _cfg.get("original_brightness")
-if _first_run or _cfg.get("clean_exit", True) or not isinstance(_orig, list) or not _orig:
-    original_brightness = read_all_brightness()
+_need_orig = _first_run or _cfg.get("clean_exit", True) or not _orig
+original_brightness = {}
+if not _need_orig and isinstance(_orig, dict):
+    for _m in MONITORS:
+        val = _orig.get(_m["key"])
+        try:
+            original_brightness[_m["key"]] = int(val) if val is not None else None
+        except Exception:
+            original_brightness[_m["key"]] = None
+elif not _need_orig and isinstance(_orig, list):
+    for _m in MONITORS:
+        idx = _m.get("sbc_index", _m["index"])
+        val = _orig[idx] if 0 <= idx < len(_orig) else None
+        original_brightness[_m["key"]] = val
 else:
-    original_brightness = _orig
+    _raw = read_all_brightness()
+    for _m in MONITORS:
+        idx = _m.get("sbc_index", _m["index"])
+        original_brightness[_m["key"]] = _raw[idx] if 0 <= idx < len(_raw) else None
 
 _reapply_timer = None
 mode_btn_redraw_ref = None
@@ -281,12 +394,18 @@ def save_config(clean_exit=False):
         return
     data = {
         "mode": "default" if preset_active else "user",
-        "user": [saved_brightness, saved_night_light, saved_contrast],
+        "target": target,
+        "all": list(all_values),
+        "user": list(all_values),
+        "monitors": {
+            key: {"name": MONITOR_BY_KEY.get(key, {}).get("name", ""), "values": list(vals)}
+            for key, vals in monitor_values.items()
+        },
         "lang": LANG,
         "accent_color": accent_color,
         "color_history": color_history,
         "show_contrast": show_contrast,
-        "original_brightness": original_brightness,
+        "original_brightness": dict(original_brightness),
         "clean_exit": clean_exit,
     }
     try:
@@ -441,6 +560,10 @@ def update_tray_icon():
     else:
         title = TRANSLATIONS[LANG]["tooltip_format_short"].format(
             current_brightness, current_night_light)
+    if target != "all":
+        name = (MONITOR_BY_KEY.get(target) or {}).get("name") or ""
+        if name:
+            title = f"{name} · {title}"
     if title != _tray_last_title:
         tray_icon_ref.title = title
         _tray_last_title = title
@@ -517,31 +640,26 @@ def build_gamma_ramp(nl, c):
         ramp.byteswap()
     return ramp.tobytes()
 
-def apply_gamma_direct(nl, c):
-    try:
-        ramp = build_gamma_ramp(nl, c)
-
-        def monitor_enum_proc(hMonitor, hdcMonitor, lprcMonitor, dwData):
+def apply_gamma_values(values):
+    """values: {monitor_key: (night_light, contrast)}"""
+    for m in MONITORS:
+        pair = values.get(m["key"])
+        if pair is None:
+            continue
+        try:
+            hdc = win32gui.CreateDC(m["device"], m["device"], None)
+            if not hdc:
+                continue
             try:
-                info = win32api.GetMonitorInfo(hMonitor)
-                device_name = info['Device']
-                hdc = win32gui.CreateDC(device_name, device_name, None)
-                if hdc:
-                    try:
-                        ctypes.windll.gdi32.SetDeviceGammaRamp(hdc, ramp)
-                    finally:
-                        win32gui.DeleteDC(hdc)
-            except Exception:
-                pass
-            return True
+                ctypes.windll.gdi32.SetDeviceGammaRamp(
+                    hdc, build_gamma_ramp(int(round(pair[0])), int(round(pair[1]))))
+            finally:
+                win32gui.DeleteDC(hdc)
+        except Exception:
+            pass
 
-        MONITORENUMPROC = ctypes.WINFUNCTYPE(
-            wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC,
-            ctypes.POINTER(wintypes.RECT), wintypes.LPARAM
-        )
-        ctypes.windll.user32.EnumDisplayMonitors(None, None, MONITORENUMPROC(monitor_enum_proc), 0)
-    except Exception:
-        pass
+def apply_gamma_direct(nl, c):
+    apply_gamma_values({key: (nl, c) for key in monitor_values})
 
 GAMMA_FADE_FULL = 0.6
 GAMMA_FRAME = 1.0 / 40
@@ -558,6 +676,8 @@ _gamma = {
     "force": True,
     "restore_due": None,
     "restore_last": None,
+    "mode": "static",
+    "keys": (),
 }
 
 def _gamma_value_at(now):
@@ -569,8 +689,9 @@ def _gamma_value_at(now):
     (a0, b0), (a1, b1) = g["from"], g["to"]
     return a0 + (a1 - a0) * p, b0 + (b1 - b0) * p
 
-def request_gamma_update(nl=None, c=None, instant=False):
+def request_gamma_update(nl=None, c=None, instant=False, all_monitors=False):
     now = time.monotonic()
+    keys = tuple(monitor_values) if (all_monitors or target == "all") else (target,)
     with gamma_lock:
         cur = _gamma_value_at(now)
         old = _gamma["to"]
@@ -580,12 +701,27 @@ def request_gamma_update(nl=None, c=None, instant=False):
         _gamma["from"] = cur
         _gamma["to"] = new
         _gamma["t0"] = now
+        _gamma["mode"] = "target"
+        _gamma["keys"] = keys
         if instant or dist <= GAMMA_INSTANT_DELTA:
             _gamma["dur"] = 0.0
         else:
             _gamma["dur"] = GAMMA_FADE_FULL * min(1.0, dist / 100.0)
         if instant:
             _gamma["force"] = True
+    gamma_dirty.set()
+
+def request_gamma_static(instant=True):
+    now = time.monotonic()
+    pair = (float(current_night_light), float(effective_contrast()))
+    with gamma_lock:
+        _gamma["from"] = pair
+        _gamma["to"] = pair
+        _gamma["t0"] = now
+        _gamma["dur"] = 0.0
+        _gamma["force"] = True
+        _gamma["mode"] = "static"
+        _gamma["keys"] = ()
     gamma_dirty.set()
 
 def gamma_target():
@@ -606,7 +742,7 @@ def schedule_gamma_restore(delay):
     gamma_dirty.set()
 
 def gamma_worker():
-    last_sent = None
+    observed = None
     while True:
         now = time.monotonic()
         with gamma_lock:
@@ -614,6 +750,8 @@ def gamma_worker():
             fading = _gamma["dur"] > 0 and now < _gamma["t0"] + _gamma["dur"]
             force = _gamma["force"]
             _gamma["force"] = False
+            mode = _gamma["mode"]
+            keys = _gamma["keys"]
             due = _gamma["restore_due"]
             if due is not None and now >= due:
                 force = True
@@ -621,10 +759,20 @@ def gamma_worker():
                 _gamma["restore_due"] = last if last > due else None
                 due = _gamma["restore_due"]
 
-        frame = (int(round(nl)), int(round(c)))
-        if not _shutting_down.is_set() and (force or frame != last_sent):
-            apply_gamma_direct(*frame)
-            last_sent = frame
+        values = {}
+        for key, vals in list(monitor_values.items()):
+            values[key] = (vals[1], vals[2])
+        if mode == "target":
+            for key in keys:
+                if key in values:
+                    values[key] = (nl, c)
+
+        signature = tuple(sorted(
+            (key, int(round(pair[0])), int(round(pair[1])))
+            for key, pair in values.items()))
+        if not _shutting_down.is_set() and (force or signature != observed):
+            apply_gamma_values(values)
+            observed = signature
 
         timeout = GAMMA_FRAME if fading else None
         if due is not None:
@@ -701,19 +849,23 @@ def _open_vcp_writers(on_fail):
         dxva2 = ctypes.windll.dxva2
         dxva2.SetVCPFeature.argtypes = (wintypes.HANDLE, wintypes.BYTE, wintypes.DWORD)
         dxva2.DestroyPhysicalMonitor.argtypes = (wintypes.HANDLE,)
-        for m in win32api.EnumDisplayMonitors():
-            hmon = wintypes.HMONITOR(m[0].handle)
+        mapping = []
+        for m in MONITORS:
+            hmon = wintypes.HMONITOR(m.get("hmon"))
             count = wintypes.DWORD()
-            if not dxva2.GetNumberOfPhysicalMonitorsFromHMONITOR(hmon, ctypes.byref(count)):
+            if not m.get("hmon") or not dxva2.GetNumberOfPhysicalMonitorsFromHMONITOR(
+                    hmon, ctypes.byref(count)):
                 raise OSError("GetNumberOfPhysicalMonitorsFromHMONITOR failed")
-            if count.value:
-                arr = (_PHYSICAL_MONITOR * count.value)()
-                if not dxva2.GetPhysicalMonitorsFromHMONITOR(hmon, count.value, arr):
-                    raise OSError("GetPhysicalMonitorsFromHMONITOR failed")
-                handles.extend(p.handle for p in arr)
-        if len(handles) != len(infos):
+            if count.value != 1:
+                raise OSError("unsupported physical monitor count")
+            arr = (_PHYSICAL_MONITOR * 1)()
+            if not dxva2.GetPhysicalMonitorsFromHMONITOR(hmon, 1, arr):
+                raise OSError("GetPhysicalMonitorsFromHMONITOR failed")
+            handles.append(arr[0].handle)
+            mapping.append((m["key"], arr[0].handle))
+        if len(mapping) != len(MONITORS):
             raise OSError("monitor count mismatch")
-        return [_VcpWriter(h, on_fail) for h in handles]
+        return {key: _VcpWriter(handle, on_fail) for key, handle in mapping}
     except Exception:
         for h in handles:
             try:
@@ -723,150 +875,173 @@ def _open_vcp_writers(on_fail):
         return None
 
 def _close_vcp_writers(writers):
-    for w in writers or ():
+    for w in (writers or {}).values():
         w.close()
-    for w in writers or ():
+    for w in (writers or {}).values():
         w.thread.join(0.3)
 
-brightness_queue = queue.Queue()
+brightness_dirty = threading.Event()
 BRIGHTNESS_SPRING_DDC = 3.5
 BRIGHTNESS_SPRING_FAST = 7.0
 BRIGHTNESS_FRAME = 1.0 / 40
 GAMMA_RESTORE_DELAY = 0.12
 MAX_BRIGHTNESS_RETRIES = 3
-desired_brightness = current_brightness
+_brightness_force = True
+desired_values = {key: vals[0] for key, vals in monitor_values.items()}
+
+def sync_desired_values():
+    for key in list(desired_values):
+        if key not in monitor_values:
+            desired_values.pop(key, None)
+    for key in monitor_values:
+        desired_values[key] = monitor_values[key][0]
 
 def brightness_worker():
-    global _vcp_failures
-    last_applied = -1
+    global _vcp_failures, _brightness_force
     fail_streak = 0
-    target = None
-    force = False
-    pos = vel = 0.0
-    last_t = time.monotonic()
+    pos = {}
+    vel = {}
+    last = {}
+    last_time = 0.0
     writers = None
     vcp_broken = threading.Event()
 
     def on_vcp_fail():
         vcp_broken.set()
-        brightness_queue.put((desired_brightness, True))
+        brightness_dirty.set()
 
     def schedule_retry():
         nonlocal fail_streak
         if fail_streak < MAX_BRIGHTNESS_RETRIES:
             fail_streak += 1
-            tm = threading.Timer(0.5 * fail_streak,
-                                 lambda: enqueue_brightness(desired_brightness, force=True))
+            tm = threading.Timer(0.6 * fail_streak,
+                                 lambda: enqueue_brightness(None, force=True))
             tm.daemon = True
             tm.start()
 
-    try:
-        while True:
-            if target is None:
-                item = brightness_queue.get()
-                if item is None:
-                    return
-                target, force = item
-                pos, vel = float(max(last_applied, 0)), 0.0
-                last_t = time.monotonic()
-            while True:
-                try:
-                    nxt = brightness_queue.get_nowait()
-                except queue.Empty:
-                    break
-                if nxt is None:
-                    return
-                target = nxt[0]
-                force = force or nxt[1]
-            if _shutting_down.is_set():
-                target = None
+    def apply_hard():
+        nonlocal writers, fail_streak, last_time
+        _close_vcp_writers(writers)
+        writers = None
+        sync_desired_values()
+        for key, val in list(desired_values.items()):
+            m = MONITOR_BY_KEY.get(key)
+            if not m:
                 continue
+            try:
+                sbc.set_brightness(int(val), display=m.get("sbc_index", m["index"]))
+            except Exception:
+                schedule_retry()
+                return False
+            last[key] = int(val)
+            pos[key] = float(val)
+            vel[key] = 0.0
+        fail_streak = 0
+        last_time = time.monotonic()
+        schedule_gamma_restore(GAMMA_RESTORE_DELAY)
+        writers = _open_vcp_writers(on_vcp_fail)
+        return True
+
+    try:
+        while not _shutting_down.is_set():
+            if _brightness_force:
+                _brightness_force = False
+                if not apply_hard():
+                    _shutting_down.wait(0.5)
+                    continue
             if vcp_broken.is_set():
                 vcp_broken.clear()
                 _vcp_failures += 1
                 _close_vcp_writers(writers)
                 writers = None
-                force = True
+                _brightness_force = True
+                continue
 
-            if force or last_applied < 0:
-                _close_vcp_writers(writers)
-                writers = None
-                try:
-                    sbc.set_brightness(target)
-                except Exception:
-                    target = None
-                    force = False
-                    schedule_retry()
-                    continue
-                last_applied = target
-                pos, vel = float(target), 0.0
-                fail_streak = 0
-                force = False
-                target = None
-                schedule_gamma_restore(GAMMA_RESTORE_DELAY)
-                writers = _open_vcp_writers(on_vcp_fail)
+            active = [key for key, val in desired_values.items()
+                      if key not in last or abs(pos.get(key, -1.0) - val) > 0.001]
+            if not writers and not active:
+                brightness_dirty.wait(0.25)
+                brightness_dirty.clear()
                 continue
 
             now = time.monotonic()
-            dt, last_t = now - last_t, now
+            dt = max(1e-3, min(0.05, now - last_time)) if last_time else BRIGHTNESS_FRAME
+            last_time = now
             w = BRIGHTNESS_SPRING_DDC if writers else BRIGHTNESS_SPRING_FAST
-            x = pos - target
-            k = vel + w * x
-            e = math.exp(-w * dt)
-            pos = target + (x + k * dt) * e
-            vel = (vel - k * w * dt) * e
-            if abs(pos - target) < 1.0 and abs(vel) < 3.0:
-                pos, vel = float(target), 0.0
-            val = max(0, min(100, int(round(pos))))
-            settled = pos == target and vel == 0.0
-
-            if val != last_applied:
-                if writers:
-                    for wr in writers:
-                        wr.post(val)
-                    last_applied = val
+            broken = False
+            for key in list(desired_values):
+                target_val = float(desired_values[key])
+                p = pos.get(key, float(last.get(key, target_val)))
+                v = vel.get(key, 0.0)
+                if abs(p - target_val) <= 1.0 and abs(v) <= 3.0:
+                    pos[key], vel[key] = target_val, 0.0
                 else:
+                    x = p - target_val
+                    k = v + w * x
+                    e = math.exp(-w * dt)
+                    p = target_val + (x + k * dt) * e
+                    v = (v - k * w * dt) * e
+                    if abs(p - target_val) < 1.0 and abs(v) < 3.0:
+                        p, v = target_val, 0.0
+                    pos[key], vel[key] = p, v
+                val = max(0, min(100, int(round(p))))
+                if val == last.get(key):
+                    continue
+                m = MONITOR_BY_KEY.get(key)
+                if writers and key in writers:
+                    writers[key].post(val)
+                    last[key] = val
+                elif m:
                     try:
-                        sbc.set_brightness(val)
-                        last_applied = val
+                        sbc.set_brightness(val, display=m.get("sbc_index", m["index"]))
+                        last[key] = val
                         fail_streak = 0
                         schedule_gamma_restore(GAMMA_RESTORE_DELAY)
                     except Exception:
-                        target = None
                         schedule_retry()
-                        continue
+                        broken = True
+                        break
+            if broken:
+                _brightness_force = True
+                _shutting_down.wait(0.3)
+                continue
 
-            if settled:
-                target = None
-            else:
-                spent = time.monotonic() - now
-                if _shutting_down.wait(max(0.0, BRIGHTNESS_FRAME - spent)):
-                    target = None
+            spent = time.monotonic() - now
+            if _shutting_down.wait(max(0.0, BRIGHTNESS_FRAME - spent)):
+                break
     finally:
         _close_vcp_writers(writers)
 
 brightness_thread = threading.Thread(target=brightness_worker, daemon=True)
 brightness_thread.start()
 
-def enqueue_brightness(value, force=False):
-    global desired_brightness
+def enqueue_brightness(value=None, force=False):
+    global _brightness_force
     if _shutting_down.is_set():
         return
-    value = max(0, min(100, int(round(value))))
-    desired_brightness = value
-    brightness_queue.put((value, force))
+    if value is None:
+        sync_desired_values()
+    else:
+        val = max(0, min(100, int(round(value))))
+        for key in desired_values:
+            desired_values[key] = val
+    if force:
+        _brightness_force = True
+    brightness_dirty.set()
 
 def restore_original_brightness(timeout=3.0):
-    vals = original_brightness
+    vals = dict(original_brightness)
     if not vals:
         return
 
     def work():
-        for i, v in enumerate(vals):
+        for key, v in vals.items():
             if v is None:
                 continue
+            m = MONITOR_BY_KEY.get(key)
+            idx = m.get("sbc_index", m["index"]) if m else 0
             try:
-                sbc.set_brightness(v, display=i)
+                sbc.set_brightness(int(v), display=idx)
             except Exception:
                 pass
 
@@ -875,12 +1050,52 @@ def restore_original_brightness(timeout=3.0):
     th.join(timeout)
 
 REAPPLY_DELAYS = (1.5, 5.0)
+_monitors_dirty = threading.Event()
+_popup_refresh_ref = None
+
+def refresh_monitors():
+    global MONITORS, MONITOR_BY_KEY, target, monitor_values
+    global current_brightness, current_night_light, current_contrast
+    new = enumerate_monitors()
+    if not new:
+        return
+    _assign_sbc_indices(new)
+    old = dict(monitor_values)
+    fresh = {}
+    for m in new:
+        fresh[m["key"]] = list(old.get(m["key"], all_values))
+        if m["key"] not in original_brightness:
+            try:
+                got = sbc.get_brightness(display=m.get("sbc_index", m["index"]))
+                original_brightness[m["key"]] = int(got[0]) if got else None
+            except Exception:
+                original_brightness[m["key"]] = None
+    MONITORS = new
+    MONITOR_BY_KEY = {m["key"]: m for m in new}
+    monitor_values = fresh
+    target_lost = target != "all" and target not in monitor_values
+    if target_lost:
+        target = "all"
+        current_brightness, current_night_light, current_contrast = target_values()
+    for key in list(desired_values):
+        if key not in monitor_values:
+            desired_values.pop(key, None)
+    for key in monitor_values:
+        desired_values.setdefault(key, monitor_values[key][0])
+    if _popup_refresh_ref:
+        ui_call(_popup_refresh_ref)
+        if target_lost:
+            ui_call(update_popup_labels_and_sliders)
 
 def reapply_all():
     if _shutting_down.is_set():
         return
-    request_gamma_update(*gamma_target(), instant=True)
-    enqueue_brightness(current_brightness, force=True)
+    if _monitors_dirty.is_set():
+        _monitors_dirty.clear()
+        refresh_monitors()
+    sync_desired_values()
+    enqueue_brightness(None, force=True)
+    request_gamma_static()
 
 def schedule_reapply(delays=REAPPLY_DELAYS):
     global _reapply_timer
@@ -947,6 +1162,7 @@ def start_display_watcher():
             def wndproc(hwnd, msg, wparam, lparam):
                 try:
                     if msg == WM_DISPLAYCHANGE:
+                        _monitors_dirty.set()
                         schedule_reapply()
                     elif msg == WM_POWERBROADCAST:
                         if wparam in (PBT_APMRESUMESUSPEND, PBT_APMRESUMEAUTOMATIC):
@@ -988,18 +1204,31 @@ def start_display_watcher():
     threading.Thread(target=run, daemon=True).start()
 
 def _commit_user_mode():
-    global preset_active, saved_brightness, saved_night_light, saved_contrast
+    global preset_active, preset_snapshot
+    if preset_snapshot:
+        if target != "all":
+            for key, vals in preset_snapshot["monitors"].items():
+                if key != target and key in monitor_values:
+                    monitor_values[key] = list(vals)
+            all_values[:] = preset_snapshot["all"]
     preset_active = False
-    saved_brightness = current_brightness
-    saved_night_light = current_night_light
-    saved_contrast = current_contrast
+    preset_snapshot = None
     schedule_save()
+
+def _write_target_value(pos, val):
+    if target == "all":
+        all_values[pos] = val
+        for vals in monitor_values.values():
+            vals[pos] = val
+    else:
+        monitor_values[target][pos] = val
 
 def set_brightness(val, send_system=True):
     global current_brightness
     current_brightness = max(0, min(100, int(val)))
+    _write_target_value(0, current_brightness)
     if send_system:
-        enqueue_brightness(current_brightness)
+        enqueue_brightness()
     _commit_user_mode()
     update_tray_icon()
     update_popup_labels_and_sliders()
@@ -1007,6 +1236,7 @@ def set_brightness(val, send_system=True):
 def set_night_light(val):
     global current_night_light
     current_night_light = max(0, min(100, int(val)))
+    _write_target_value(1, current_night_light)
     request_gamma_update(nl=current_night_light)
     _commit_user_mode()
     update_tray_icon()
@@ -1015,32 +1245,41 @@ def set_night_light(val):
 def set_contrast(val):
     global current_contrast
     current_contrast = max(0, min(100, int(val)))
+    _write_target_value(2, current_contrast)
     request_gamma_update(c=effective_contrast())
     _commit_user_mode()
     update_tray_icon()
     update_popup_labels_and_sliders()
 
 def toggle_preset():
-    global preset_active, current_brightness, current_night_light, current_contrast
+    global preset_active, preset_snapshot
+    global current_brightness, current_night_light, current_contrast
 
-    old_brightness = current_brightness
-
-    if preset_active:
-        current_brightness = saved_brightness
-        current_night_light = saved_night_light
-        current_contrast = saved_contrast
+    keys = list(monitor_values) if target == "all" else [target]
+    if preset_snapshot is not None:
+        all_values[:] = preset_snapshot["all"]
+        for key, vals in preset_snapshot["monitors"].items():
+            if key in monitor_values:
+                monitor_values[key] = list(vals)
+        preset_snapshot = None
         preset_active = False
     else:
-        current_brightness, current_night_light, current_contrast = DEFAULT_PRESET
+        preset_snapshot = {
+            "all": list(all_values),
+            "monitors": {key: list(monitor_values[key]) for key in keys},
+        }
+        for key in keys:
+            monitor_values[key] = list(DEFAULT_PRESET)
+        if target == "all":
+            all_values[:] = list(DEFAULT_PRESET)
         preset_active = True
 
+    current_brightness, current_night_light, current_contrast = target_values()
     update_popup_labels_and_sliders()
     update_tray_icon()
-
-    if current_brightness != old_brightness:
-        enqueue_brightness(current_brightness)
-
-    request_gamma_update(current_night_light, effective_contrast())
+    sync_desired_values()
+    enqueue_brightness(None, force=True)
+    request_gamma_static()
     schedule_save()
 
 _font_cache = {}
@@ -1333,7 +1572,15 @@ def close_popup():
     global popup_window, brightness_slider_ref, night_slider_ref, contrast_slider_ref
     global brightness_label_ref, night_label_ref, contrast_label_ref
     global mode_btn_redraw_ref, palette_btn_redraw_ref
+    global mini_map_canvas_ref, target_name_ref, target_sub_ref, all_link_ref
+    global _popup_refresh_ref
     close_color_picker()
+    _hide_monitor_outline()
+    _popup_refresh_ref = None
+    mini_map_canvas_ref = None
+    target_name_ref = None
+    target_sub_ref = None
+    all_link_ref = None
     mode_btn_redraw_ref = None
     palette_btn_redraw_ref = None
     brightness_slider_ref = None
@@ -2082,6 +2329,207 @@ class ThinSlider(tk.Canvas):
         delta = 1 if event.delta > 0 or event.num == 4 else -1
         self.set(self._value + delta * 3, update_command=True)
 
+MINI_W, MINI_H = 74, 32
+mini_map_canvas_ref = None
+target_name_ref = None
+target_sub_ref = None
+all_link_ref = None
+_monitor_outline_wins = []
+_monitor_outline_key = None
+
+def _monitor_position_text(m):
+    rects = [x["rect"] for x in MONITORS]
+    minx = min(r[0] for r in rects)
+    maxx = max(r[2] for r in rects)
+    miny = min(r[1] for r in rects)
+    maxy = max(r[3] for r in rects)
+    cx = (m["rect"][0] + m["rect"][2]) / 2.0
+    cy = (m["rect"][1] + m["rect"][3]) / 2.0
+    if (maxx - minx) > (maxy - miny):
+        return "слева" if cx < (minx + maxx) / 2.0 else "справа"
+    return "сверху" if cy < (miny + maxy) / 2.0 else "снизу"
+
+def _target_name():
+    if target == "all":
+        return "Все мониторы"
+    m = MONITOR_BY_KEY.get(target) or {}
+    return f"Монитор {m.get('index', 0) + 1}"
+
+def _target_subtitle():
+    if target == "all":
+        return "одни настройки для всех"
+    m = MONITOR_BY_KEY.get(target) or {}
+    name = m.get("name") or "Display"
+    return f"{name} · {_monitor_position_text(m)}"
+
+def _mini_map_boxes(cw, ch):
+    if not MONITORS:
+        return []
+    minx = min(m["rect"][0] for m in MONITORS)
+    miny = min(m["rect"][1] for m in MONITORS)
+    maxx = max(m["rect"][2] for m in MONITORS)
+    maxy = max(m["rect"][3] for m in MONITORS)
+    spanx = max(1, maxx - minx)
+    spany = max(1, maxy - miny)
+    pad = 2.0
+    scale = min((cw - 2 * pad) / spanx, (ch - 2 * pad) / spany)
+    offx = (cw - spanx * scale) / 2.0
+    offy = (ch - spany * scale) / 2.0
+    out = []
+    for m in MONITORS:
+        l, t, r, b = m["rect"]
+        out.append((m, offx + (l - minx) * scale, offy + (t - miny) * scale,
+                    offx + (r - minx) * scale, offy + (b - miny) * scale))
+    return out
+
+def _draw_mini_map(canvas=None, width=None, height=None):
+    c = canvas if canvas is not None else mini_map_canvas_ref
+    if c is None:
+        return
+    try:
+        cw = width or c.winfo_width()
+        ch = height or c.winfo_height()
+        if cw <= 1 or ch <= 1:
+            s = _ui_scale()
+            cw, ch = int(MINI_W * s), int(MINI_H * s)
+        c.delete("all")
+        s = _ui_scale()
+        for m, x0, y0, x1, y1 in _mini_map_boxes(cw, ch):
+            active = (target == "all" or target == m["key"])
+            fill = accent_color if active else "#dcdce2"
+            c.create_rectangle(x0, y0, x1, y1, fill=fill, outline="",
+                               tags=("mon", m["key"]))
+            c.create_text((x0 + x1) / 2.0, (y0 + y1) / 2.0,
+                          text=str(m.get("index", 0) + 1),
+                          fill="#ffffff" if active else "#6b6b70",
+                          font=("Segoe UI", max(6, int(7 * s)), "bold"),
+                          tags=("mon", m["key"]))
+    except Exception:
+        pass
+
+def _hide_monitor_outline():
+    global _monitor_outline_key
+    _monitor_outline_key = None
+    wins = _monitor_outline_wins[:]
+    _monitor_outline_wins.clear()
+    for w in wins:
+        try:
+            w.destroy()
+        except Exception:
+            pass
+
+def _show_monitor_outline(m):
+    global _monitor_outline_key
+    if not m:
+        return
+    if _monitor_outline_key == m["key"]:
+        return
+    _hide_monitor_outline()
+    _monitor_outline_key = m["key"]
+    l, t, r, b = m["rect"]
+    th = 3
+    for box in ((l, t, r, t + th), (l, b - th, r, b),
+                (l, t, l + th, b), (r - th, t, r, b)):
+        try:
+            w = tk.Toplevel(root_window)
+            w.overrideredirect(True)
+            w.attributes("-topmost", True)
+            w.configure(bg=accent_color)
+            w.geometry(f"{box[2] - box[0]}x{box[3] - box[1]}+{box[0]}+{box[1]}")
+            hwnd = w.winfo_id()
+            SWP_NOACTIVATE = 0x0010
+            SWP_NOMOVE = 0x0002
+            SWP_NOSIZE = 0x0001
+            GWL_EXSTYLE = -20
+            WS_EX_TOOLWINDOW = 0x00000080
+            WS_EX_NOACTIVATE = 0x08000000
+            try:
+                ex = ctypes.windll.user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+                ctypes.windll.user32.SetWindowLongW(
+                    hwnd, GWL_EXSTYLE, ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
+            except Exception:
+                pass
+            ctypes.windll.user32.SetWindowPos(
+                hwnd, -1, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+            _monitor_outline_wins.append(w)
+        except Exception:
+            pass
+
+def _map_key_under(event):
+    c = event.widget
+    items = c.find_withtag("current")
+    if not items:
+        return None
+    tags = c.gettags(items[0])
+    if len(tags) < 2:
+        return None
+    return tags[1]
+
+def _on_map_motion(event):
+    key = _map_key_under(event)
+    if key:
+        _show_monitor_outline(MONITOR_BY_KEY.get(key))
+    else:
+        _hide_monitor_outline()
+
+def _on_map_leave(event):
+    _hide_monitor_outline()
+
+def _on_map_click(event):
+    key = _map_key_under(event)
+    if not key:
+        return
+    _set_target("all" if key == target else key)
+
+def _refresh_target_ui():
+    if target_name_ref is not None:
+        try:
+            target_name_ref.config(text=_target_name())
+        except Exception:
+            pass
+    if target_sub_ref is not None:
+        try:
+            target_sub_ref.config(text=_target_subtitle())
+        except Exception:
+            pass
+    if all_link_ref is not None:
+        try:
+            if target == "all":
+                all_link_ref.pack_forget()
+            else:
+                all_link_ref.pack(side="right")
+        except Exception:
+            pass
+    _draw_mini_map()
+
+def _set_target(new_target):
+    global target, current_brightness, current_night_light, current_contrast
+    global preset_active, preset_snapshot
+    if new_target != "all" and new_target not in monitor_values:
+        new_target = "all"
+    target = new_target
+    preset_active = False
+    preset_snapshot = None
+    current_brightness, current_night_light, current_contrast = target_values()
+    update_popup_labels_and_sliders()
+    _refresh_target_ui()
+    update_tray_icon()
+    schedule_save()
+
+def _popup_key(event):
+    if event.keysym == "Escape":
+        close_popup()
+        return "break"
+    if event.keysym == "0":
+        _set_target("all")
+        return "break"
+    if event.keysym.isdigit():
+        idx = int(event.keysym) - 1
+        if 0 <= idx < len(MONITORS):
+            _set_target(MONITORS[idx]["key"])
+            return "break"
+    return None
+
 def show_popup(icon=None, item=None):
     ui_call(_show_popup_ui)
 
@@ -2089,6 +2537,8 @@ def _show_popup_ui():
     global popup_window, brightness_slider_ref, night_slider_ref, contrast_slider_ref
     global brightness_label_ref, night_label_ref, contrast_label_ref
     global mode_btn_redraw_ref, palette_btn_redraw_ref
+    global mini_map_canvas_ref, target_name_ref, target_sub_ref, all_link_ref
+    global _popup_refresh_ref
     if popup_window is not None:
         close_popup()
         return
@@ -2127,56 +2577,85 @@ def _show_popup_ui():
     frame.pack(fill=tk.BOTH, expand=True)
     frame.columnconfigure(1, weight=1)
 
+    head = tk.Frame(frame, bg=PANEL_BG)
+    head.grid(row=0, column=0, columnspan=4, sticky="ew", pady=(0, int(4 * scale)))
+
+    mini_map_canvas_ref = tk.Canvas(head, width=int(MINI_W * scale),
+                                    height=int(MINI_H * scale), bg=PANEL_BG,
+                                    highlightthickness=0, cursor="hand2")
+    mini_map_canvas_ref.pack(side="left")
+    mini_map_canvas_ref.bind("<Button-1>", _on_map_click)
+    mini_map_canvas_ref.bind("<Motion>", _on_map_motion)
+    mini_map_canvas_ref.bind("<Leave>", _on_map_leave)
+
+    text_box = tk.Frame(head, bg=PANEL_BG)
+    text_box.pack(side="left", padx=(int(9 * scale), 0), fill="y")
+    target_name_ref = tk.Label(text_box, text=_target_name(),
+                               font=("Segoe UI", 9, "bold"), fg=TEXT_COLOR,
+                               bg=PANEL_BG, anchor="w", justify="left")
+    target_name_ref.pack(anchor="w")
+    target_sub_ref = tk.Label(text_box, text=_target_subtitle(),
+                              font=("Segoe UI", 7), fg="#7a7a80",
+                              bg=PANEL_BG, anchor="w", justify="left")
+    target_sub_ref.pack(anchor="w")
+
+    all_link_ref = tk.Label(head, text="Все", font=("Segoe UI", 7),
+                            fg="#6b6b70", bg=PANEL_BG, cursor="hand2")
+    all_link_ref.bind("<Button-1>", lambda e: _set_target("all"))
+
+    _popup_refresh_ref = _refresh_target_ui
+    win.bind("<Key>", _popup_key)
+
     canvas_sun = tk.Canvas(frame, width=int(26 * scale), height=int(22 * scale),
                            bg=PANEL_BG, highlightthickness=0)
-    canvas_sun.grid(row=0, column=0, sticky="w", padx=(0, int(4 * scale)))
+    canvas_sun.grid(row=1, column=0, sticky="w", padx=(0, int(4 * scale)))
     draw_vector_sun(canvas_sun, int(13 * scale), int(11 * scale))
 
     brightness_slider_ref = ThinSlider(frame, from_=0, to=100,
                                        command=set_brightness, initial=current_brightness)
-    brightness_slider_ref.grid(row=0, column=1, columnspan=2, sticky="ew",
+    brightness_slider_ref.grid(row=1, column=1, columnspan=2, sticky="ew",
                                padx=(0, int(6 * scale)))
 
     brightness_label_ref = tk.Label(frame, text=f"{current_brightness}",
                                     font=("Segoe UI", 10), fg=TEXT_COLOR,
                                     bg=PANEL_BG, width=3, anchor="e")
-    brightness_label_ref.grid(row=0, column=3, sticky="e")
+    brightness_label_ref.grid(row=1, column=3, sticky="e")
 
     canvas_moon = tk.Canvas(frame, width=int(26 * scale), height=int(22 * scale),
                             bg=PANEL_BG, highlightthickness=0)
-    canvas_moon.grid(row=1, column=0, sticky="w", padx=(0, int(4 * scale)),
+    canvas_moon.grid(row=2, column=0, sticky="w", padx=(0, int(4 * scale)),
                      pady=(int(2 * scale), 0))
     draw_vector_moon(canvas_moon, int(13 * scale), int(11 * scale), bg=PANEL_BG)
 
     night_slider_ref = ThinSlider(frame, from_=0, to=100,
                                   command=set_night_light, initial=current_night_light)
-    night_slider_ref.grid(row=1, column=1, columnspan=2, sticky="ew",
+    night_slider_ref.grid(row=2, column=1, columnspan=2, sticky="ew",
                           padx=(0, int(6 * scale)), pady=(int(2 * scale), 0))
 
     night_label_ref = tk.Label(frame, text=f"{current_night_light}",
                                font=("Segoe UI", 10), fg=TEXT_COLOR,
                                bg=PANEL_BG, width=3, anchor="e")
-    night_label_ref.grid(row=1, column=3, sticky="e", pady=(int(2 * scale), 0))
+    night_label_ref.grid(row=2, column=3, sticky="e", pady=(int(2 * scale), 0))
 
     canvas_contrast = tk.Canvas(frame, width=int(26 * scale), height=int(22 * scale),
                                 bg=PANEL_BG, highlightthickness=0)
-    canvas_contrast.grid(row=2, column=0, sticky="w", padx=(0, int(4 * scale)),
+    canvas_contrast.grid(row=3, column=0, sticky="w", padx=(0, int(4 * scale)),
                          pady=(int(2 * scale), 0))
     draw_vector_contrast(canvas_contrast, int(13 * scale), int(11 * scale))
 
     contrast_slider_ref = ThinSlider(frame, from_=0, to=100,
                                      command=set_contrast, initial=current_contrast)
-    contrast_slider_ref.grid(row=2, column=1, columnspan=2, sticky="ew",
+    contrast_slider_ref.grid(row=3, column=1, columnspan=2, sticky="ew",
                              padx=(0, int(6 * scale)), pady=(int(2 * scale), 0))
 
     contrast_label_ref = tk.Label(frame, text=f"{current_contrast}",
                                   font=("Segoe UI", 10), fg=TEXT_COLOR,
                                   bg=PANEL_BG, width=3, anchor="e")
-    contrast_label_ref.grid(row=2, column=3, sticky="e", pady=(int(2 * scale), 0))
+    contrast_label_ref.grid(row=3, column=3, sticky="e", pady=(int(2 * scale), 0))
 
     btn_canvas = tk.Canvas(frame, height=int(30 * scale), bg=PANEL_BG,
                            highlightthickness=0, cursor="hand2")
-    btn_canvas.grid(row=3, column=0, columnspan=2, sticky="ew",
+    btn_canvas.grid(row=4, column=0, columnspan=2, sticky="ew",
                     padx=(0, int(6 * scale)), pady=(int(8 * scale), 0))
 
     def current_bg():
@@ -2219,7 +2698,7 @@ def _show_popup_ui():
 
     pal_canvas = tk.Canvas(frame, width=int(30 * scale), height=int(30 * scale),
                            bg=PANEL_BG, highlightthickness=0, cursor="hand2")
-    pal_canvas.grid(row=3, column=2, sticky="e", padx=(0, int(6 * scale)),
+    pal_canvas.grid(row=4, column=2, sticky="e", padx=(0, int(6 * scale)),
                     pady=(int(8 * scale), 0))
 
     def draw_palette_btn(hover=False):
@@ -2241,7 +2720,7 @@ def _show_popup_ui():
 
     tog_canvas = tk.Canvas(frame, width=int(30 * scale), height=int(30 * scale),
                            bg=PANEL_BG, highlightthickness=0, cursor="hand2")
-    tog_canvas.grid(row=3, column=3, sticky="e", pady=(int(8 * scale), 0))
+    tog_canvas.grid(row=4, column=3, sticky="e", pady=(int(8 * scale), 0))
     contrast_row_widgets = (canvas_contrast, contrast_slider_ref, contrast_label_ref)
 
     def draw_toggle(hover=False):
@@ -2285,6 +2764,7 @@ def _show_popup_ui():
         close_popup()
 
     win.bind("<FocusOut>", on_popup_focus_out)
+    _refresh_target_ui()
     win.focus_force()
 
 PANEL_TEST_SOLIDS = [(0, 0, 0), (255, 255, 255), (255, 0, 0),
@@ -2444,7 +2924,7 @@ def _open_panel_test():
                 pass
 
     panel_test_windows = [s[0] for s in screens]
-    request_gamma_update(0, 50, instant=True)
+    request_gamma_update(0, 50, instant=True, all_monitors=True)
 
     total = len(PANEL_TEST_SOLIDS) + len(PANEL_TEST_PATTERNS)
     state = {"i": 0, "hint_job": None}
@@ -2521,10 +3001,10 @@ def quit_app(icon, item):
     if _reapply_timer:
         _reapply_timer.cancel()
     stop_wheel_control()
-    brightness_queue.put(None)
+    brightness_dirty.set()
     brightness_thread.join(1.0)
 
-    request_gamma_update(0, 50, instant=True)
+    request_gamma_update(0, 50, instant=True, all_monitors=True)
     apply_gamma_direct(0, 50)
     restore_original_brightness()
     apply_gamma_direct(0, 50)
@@ -2749,8 +3229,8 @@ tray_icon_ref = pystray.Icon(
 tray_icon_ref.default_action = show_popup
 start_wheel_control(tray_icon_ref)
 update_tray_icon()
-enqueue_brightness(current_brightness, force=True)
-request_gamma_update(current_night_light, effective_contrast(), instant=True)
+enqueue_brightness(None, force=True)
+request_gamma_static()
 start_display_watcher()
 save_config()
 
