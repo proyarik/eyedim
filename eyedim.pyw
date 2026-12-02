@@ -3641,13 +3641,14 @@ def _show_test_launcher():
     scale = _ui_scale()
     win = tk.Toplevel(root_window)
     test_launcher_window = win
-    win.title("Eyedim — тест" if LANG == "ru" else "Eyedim — test")
+    win.title("Eyedim")
     try:
         win.iconbitmap(_resource_path("icon.ico"))
     except Exception:
         pass
     win.configure(bg=PANEL_BG)
     win.attributes("-topmost", True)
+    win.after(1500, lambda: _drop_launcher_topmost())
     sw = win.winfo_screenwidth()
     sh = win.winfo_screenheight()
     ww, hh = int(270 * scale), int(250 * scale)
@@ -3658,12 +3659,10 @@ def _show_test_launcher():
     frame.pack(fill=tk.BOTH, expand=True)
     tk.Label(frame, text="Eyedim", font=("Segoe UI", 13, "bold"),
              fg=TEXT_COLOR, bg=PANEL_BG).pack(anchor="w")
-    hint = ("Иконка трея недоступна в этой сессии.\n"
-            "Используйте это окно для управления.") if LANG == "ru" else \
-           ("The tray icon is unavailable in this session.\n"
-            "Use this window to control the app.")
+    hint = ("Управление яркостью, ночным светом и контрастом.") if LANG == "ru" else \
+           ("Brightness, night light and contrast controls.")
     tk.Label(frame, text=hint, font=("Segoe UI", 8), fg=MUTED_COLOR, bg=PANEL_BG,
-             justify="left").pack(anchor="w", pady=(2, 8))
+             justify="left", anchor="w", wraplength=int(230 * scale)).pack(anchor="w", pady=(2, 8))
 
     def make_button(text, command):
         b = tk.Button(frame, text=text, command=command, anchor="w",
@@ -3688,6 +3687,13 @@ def _show_test_launcher():
     except Exception:
         pass
     _tray_debug("test launcher shown")
+
+def _drop_launcher_topmost():
+    if test_launcher_window is not None:
+        try:
+            test_launcher_window.attributes("-topmost", False)
+        except Exception:
+            pass
 
 def _refresh_test_launcher():
     global test_launcher_window
