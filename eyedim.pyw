@@ -51,8 +51,11 @@ try:
             return None
 
     def _logged_shell_notify_icon(code, data):
+        global _tray_icon_added
         result = _pystray_sni(code, data)
         err = ctypes.windll.kernel32.GetLastError()
+        if code == 0:
+            _tray_icon_added = bool(result)
         _tray_debug(f"Shell_NotifyIcon code={code} result={result} error={err}")
         return result
 
@@ -698,6 +701,8 @@ def schedule_save():
 
 popup_window = None
 about_window = None
+test_launcher_window = None
+_tray_icon_added = None
 panel_test_windows = []
 tray_icon_ref = None
 brightness_slider_ref = None
@@ -886,6 +891,8 @@ def _apply_theme_and_rebuild():
     _apply_tk_theme_options()
     _ui_clear_photo_cache()
     rebuild_open_windows()
+    if test_launcher_window is not None:
+        _refresh_test_launcher()
 
 def reset_dim_action(icon, item):
     ui_call(_reset_dim)
@@ -3549,6 +3556,78 @@ def _popup_key(event):
 def show_popup(icon=None, item=None):
     ui_call(_show_popup_ui)
 
+def _show_test_launcher():
+    global test_launcher_window
+    if test_launcher_window is not None:
+        try:
+            test_launcher_window.lift()
+            test_launcher_window.focus_force()
+        except Exception:
+            pass
+        return
+    scale = _ui_scale()
+    win = tk.Toplevel(root_window)
+    test_launcher_window = win
+    win.title("Eyedim — тест" if LANG == "ru" else "Eyedim — test")
+    try:
+        win.iconbitmap(_resource_path("icon.ico"))
+    except Exception:
+        pass
+    win.configure(bg=PANEL_BG)
+    win.attributes("-topmost", True)
+    sw = win.winfo_screenwidth()
+    sh = win.winfo_screenheight()
+    ww, hh = int(270 * scale), int(250 * scale)
+    win.geometry(f"{ww}x{hh}+{(sw - ww) // 2}+{(sh - hh) // 2}")
+    win.protocol("WM_DELETE_WINDOW", lambda: quit_app(None, None))
+
+    frame = tk.Frame(win, bg=PANEL_BG, padx=int(14 * scale), pady=int(12 * scale))
+    frame.pack(fill=tk.BOTH, expand=True)
+    tk.Label(frame, text="Eyedim", font=("Segoe UI", 13, "bold"),
+             fg=TEXT_COLOR, bg=PANEL_BG).pack(anchor="w")
+    hint = ("Иконка трея недоступна в этой сессии.\n"
+            "Используйте это окно для управления.") if LANG == "ru" else \
+           ("The tray icon is unavailable in this session.\n"
+            "Use this window to control the app.")
+    tk.Label(frame, text=hint, font=("Segoe UI", 8), fg=MUTED_COLOR, bg=PANEL_BG,
+             justify="left").pack(anchor="w", pady=(2, 8))
+
+    def make_button(text, command):
+        b = tk.Button(frame, text=text, command=command, anchor="w",
+                      font=("Segoe UI", 9), relief="flat", bd=0,
+                      padx=int(8 * scale), pady=int(3 * scale),
+                      fg=TEXT_COLOR, bg=BTN_BG,
+                      activeforeground=TEXT_COLOR, activebackground=BTN_BG_HOVER,
+                      cursor="hand2")
+        b.pack(fill=tk.X, pady=int(2 * scale))
+        return b
+
+    make_button("Настройки" if LANG == "ru" else "Settings", show_popup)
+    make_button("О программе" if LANG == "ru" else "About", show_about)
+    make_button("Проверка матрицы" if LANG == "ru" else "Test Display Panel", show_panel_test)
+    make_button(t("menu_theme_dark" if THEME == "light" else "menu_theme_light"),
+                lambda: toggle_theme(None, None))
+    make_button("Выход" if LANG == "ru" else "Exit", lambda: quit_app(None, None))
+    try:
+        win.deiconify()
+        win.lift()
+        win.focus_force()
+    except Exception:
+        pass
+    _tray_debug("test launcher shown")
+
+def _refresh_test_launcher():
+    global test_launcher_window
+    if test_launcher_window is None:
+        return
+    try:
+        test_launcher_window.destroy()
+    except Exception:
+        pass
+    test_launcher_window = None
+    _show_test_launcher()
+
+
 def _show_popup_ui():
     global popup_window, brightness_slider_ref, night_slider_ref, contrast_slider_ref
     global brightness_label_ref, night_label_ref, contrast_label_ref
@@ -4301,8 +4380,14 @@ def _log_tray_state():
     except Exception as e:
         _tray_debug(f"visible-check error {e!r}")
 
+def _tray_fallback_check():
+    if _tray_icon_added is not True:
+        _tray_debug(f"tray add result={_tray_icon_added!r}; showing test launcher")
+        _show_test_launcher()
+
 try:
     root_window.after(3000, _log_tray_state)
+    root_window.after(3200, _tray_fallback_check)
 except Exception:
     pass
 
