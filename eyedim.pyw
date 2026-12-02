@@ -1,7 +1,48 @@
 import pystray
+
+def _tray_debug(text):
+    line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {text}\n"
+    try:
+        base = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
+        folders = [os.path.join(os.environ.get("APPDATA", ""), "Eyedim"), base]
+        for folder in folders:
+            try:
+                os.makedirs(folder, exist_ok=True)
+                with open(os.path.join(folder, "tray.log"), "a", encoding="utf-8") as f:
+                    f.write(line)
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+def _ensure_writable_temp():
+    import tempfile
+    base = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
+    candidates = [os.path.join(base, "temp"),
+                  os.path.join(os.environ.get("LOCALAPPDATA", ""), "Eyedim", "temp"),
+                  os.path.join(os.environ.get("TEMP", ""), "")]
+    for folder in candidates:
+        try:
+            if not folder:
+                continue
+            os.makedirs(folder, exist_ok=True)
+            probe = os.path.join(folder, ".write_test")
+            with open(probe, "w") as f:
+                f.write("ok")
+            os.remove(probe)
+            os.environ["TEMP"] = folder
+            os.environ["TMP"] = folder
+            tempfile.tempdir = folder
+            _tray_debug(f"temp={folder}")
+            return folder
+        except Exception:
+            continue
+    return None
+
 try:
     from pystray._util import win32 as _pystray_win32
     _pystray_cwmfe = _pystray_win32.ChangeWindowMessageFilterEx
+    _pystray_sni = _pystray_win32.Shell_NotifyIcon
 
     def _safe_change_window_message_filter_ex(*args, **kwargs):
         try:
@@ -9,7 +50,36 @@ try:
         except Exception:
             return None
 
+    def _logged_shell_notify_icon(code, data):
+        result = _pystray_sni(code, data)
+        err = ctypes.windll.kernel32.GetLastError()
+        _tray_debug(f"Shell_NotifyIcon code={code} result={result} error={err}")
+        return result
+
     _pystray_win32.ChangeWindowMessageFilterEx = _safe_change_window_message_filter_ex
+    _pystray_win32.Shell_NotifyIcon = _logged_shell_notify_icon
+
+    from pystray._win32 import Icon as _PystrayWinIcon
+    _pystray_assert_icon = _PystrayWinIcon._assert_icon_handle
+
+    def _assert_icon_from_file(self):
+        if self._icon_handle:
+            return
+        try:
+            icon_path = _resource_path("icon.ico")
+            handle = _pystray_win32.LoadImage(
+                None, icon_path, _pystray_win32.IMAGE_ICON, 0, 0,
+                _pystray_win32.LR_DEFAULTSIZE | _pystray_win32.LR_LOADFROMFILE)
+            if handle:
+                self._icon_handle = handle
+                _tray_debug(f"icon loaded from {icon_path}")
+                return
+            _tray_debug("LoadImage returned 0; falling back to temp serializer")
+        except Exception as e:
+            _tray_debug(f"LoadImage failed: {e!r}")
+        _pystray_assert_icon(self)
+
+    _PystrayWinIcon._assert_icon_handle = _assert_icon_from_file
 except Exception:
     pass
 from PIL import Image, ImageDraw, ImageFont
@@ -4183,6 +4253,9 @@ def stop_wheel_control():
         except Exception:
             pass
 
+_ensure_writable_temp()
+_tray_debug(f"start argv={sys.argv!r}")
+
 tray_icon_ref = pystray.Icon(
     "Eyedim",
     create_app_icon(),
@@ -4221,5 +4294,16 @@ if "--show" in sys.argv:
         root_window.after(1200, _show_startup_popup)
     except Exception:
         pass
+
+def _log_tray_state():
+    try:
+        _tray_debug(f"visible={tray_icon_ref.visible} title={tray_icon_ref.title!r}")
+    except Exception as e:
+        _tray_debug(f"visible-check error {e!r}")
+
+try:
+    root_window.after(3000, _log_tray_state)
+except Exception:
+    pass
 
 tray_icon_ref.run()
