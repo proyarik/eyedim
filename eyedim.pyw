@@ -15,6 +15,7 @@ import threading
 import queue
 import urllib.request
 import urllib.parse
+import webbrowser
 import io
 import json
 import re
@@ -51,6 +52,7 @@ except Exception:
 
 APP_VERSION = "v2.1.1"
 DONATE_URL = "https://your-donation-link.com"
+PROJECT_URL = "https://proyarik.github.io/eyedim/"
 
 # --- DEFAULTS / LOOK ---
 DEFAULT_PRESET = (80, 10, 50)
@@ -92,6 +94,7 @@ TRANSLATIONS = {
         "about_title": "About Eyedim",
         "about_desc": "Lightweight utility to control display brightness, night light, and contrast.",
         "about_author": "Developer: proyarik\nCreated with AI assistance.",
+        "about_site": "Website",
         "about_license": "Distributed under GNU GPLv3 terms.\nProvided AS IS, without any warranties.",
         "about_support": "Support the project:",
         "tooltip_format": "Eyedim — Brightness: {}% | Night Light: {}% | Contrast: {}%",
@@ -120,6 +123,7 @@ TRANSLATIONS = {
         "about_title": "О программе Eyedim",
         "about_desc": "Легковесная утилита для управления яркостью, ночным светом и контрастом.",
         "about_author": "Разработчик: proyarik\nСоздано при содействии ИИ.",
+        "about_site": "Сайт",
         "about_license": "Распространяется на условиях GNU GPLv3.\nПоставляется БЕЗ КАКИХ-ЛИБО ГАРАНТИЙ.",
         "about_support": "Поддержать проект:",
         "tooltip_format": "Eyedim — Яркость: {}% | Ночной свет: {}% | Контраст: {}%",
@@ -2328,7 +2332,7 @@ def _show_about_ui():
     about_window = win
     win.withdraw()
     win.title(f"Eyedim {APP_VERSION}")
-    win.geometry(f"{int(260 * scale)}x{int(280 * scale)}")
+    win.geometry(f"{int(260 * scale)}x{int(304 * scale)}")
     win.attributes("-topmost", True)
     win.resizable(False, False)
 
@@ -2345,7 +2349,7 @@ def _show_about_ui():
 
     screen_width = win.winfo_screenwidth()
     screen_height = win.winfo_screenheight()
-    win.geometry(f"+{screen_width // 2 - int(130 * scale)}+{screen_height // 2 - int(140 * scale)}")
+    win.geometry(f"+{screen_width // 2 - int(130 * scale)}+{screen_height // 2 - int(152 * scale)}")
 
     frame = tk.Frame(win, padx=int(12 * scale), pady=int(12 * scale), bg=PANEL_BG)
     win.config(bg=PANEL_BG)
@@ -2357,6 +2361,19 @@ def _show_about_ui():
              bg=PANEL_BG, justify="left", wraplength=int(230 * scale)).pack(anchor="w", pady=(2, 6))
     tk.Label(frame, text=t("about_author"), font=("Segoe UI", 8),
              bg=PANEL_BG, justify="left").pack(anchor="w", pady=(0, 4))
+
+    site_row = tk.Frame(frame, bg=PANEL_BG)
+    site_row.pack(anchor="w", pady=(0, 4))
+    tk.Label(site_row, text=f"{t('about_site')}: ", font=("Segoe UI", 8),
+             fg="#555555", bg=PANEL_BG).pack(side="left")
+    site_link = tk.Label(site_row, text="proyarik.github.io/eyedim",
+                         font=("Segoe UI", 8, "underline"), fg=accent_color,
+                         bg=PANEL_BG, cursor="hand2")
+    site_link.pack(side="left")
+    site_link.bind("<Button-1>", lambda e: webbrowser.open(PROJECT_URL))
+    site_link.bind("<Enter>", lambda e: site_link.config(fg="#b06f0c"))
+    site_link.bind("<Leave>", lambda e: site_link.config(fg=accent_color))
+
     tk.Label(frame, text=t("about_license"), font=("Segoe UI", 7), fg="#777777",
              bg=PANEL_BG, justify="left").pack(anchor="w", pady=(0, 6))
     tk.Label(frame, text=t("about_support"), font=("Segoe UI", 8, "bold"),
