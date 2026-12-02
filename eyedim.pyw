@@ -3633,7 +3633,7 @@ def _show_popup_ui():
     global brightness_label_ref, night_label_ref, contrast_label_ref
     global mode_btn_redraw_ref, palette_btn_redraw_ref
     global mini_map_canvas_ref, target_name_ref, target_sub_ref, all_link_ref
-    global _popup_refresh_ref
+    global _popup_refresh_ref, _popup_icons_ref
     global dim_slider_ref, dim_label_ref
     if popup_window is not None:
         close_popup()
