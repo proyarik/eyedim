@@ -63,7 +63,7 @@ BTN_BG = "#dcdce0"
 BTN_BG_HOVER = "#d0d0d6"
 TEXT_COLOR = "#222222"
 POPUP_W, POPUP_H = 316, 138
-HEADER_H = 38
+HEADER_H = 46
 COLOR_HISTORY_MAX = 7
 
 GAMMA_GREEN_MIN = 0.70
@@ -1573,9 +1573,10 @@ def close_popup():
     global brightness_label_ref, night_label_ref, contrast_label_ref
     global mode_btn_redraw_ref, palette_btn_redraw_ref
     global mini_map_canvas_ref, target_name_ref, target_sub_ref, all_link_ref
-    global _popup_refresh_ref
+    global _popup_refresh_ref, _mini_hover_key
     close_color_picker()
     _hide_monitor_outline()
+    _mini_hover_key = None
     _popup_refresh_ref = None
     mini_map_canvas_ref = None
     target_name_ref = None
@@ -2329,11 +2330,12 @@ class ThinSlider(tk.Canvas):
         delta = 1 if event.delta > 0 or event.num == 4 else -1
         self.set(self._value + delta * 3, update_command=True)
 
-MINI_W, MINI_H = 74, 32
+MINI_W, MINI_H = 84, 40
 mini_map_canvas_ref = None
 target_name_ref = None
 target_sub_ref = None
 all_link_ref = None
+_mini_hover_key = None
 _monitor_outline_wins = []
 _monitor_outline_key = None
 
@@ -2382,6 +2384,74 @@ def _mini_map_boxes(cw, ch):
                     offx + (r - minx) * scale, offy + (b - miny) * scale))
     return out
 
+def _canvas_round_rect(c, x0, y0, x1, y1, r, fill, outline="", width=1, tags=()):
+    r = max(0.5, min(r, (x1 - x0) / 2.0, (y1 - y0) / 2.0))
+    pts = [x0 + r, y0, x1 - r, y0, x1, y0, x1, y0 + r, x1, y1 - r, x1, y1,
+           x1 - r, y1, x0 + r, y1, x0, y1, x0, y1 - r, x0, y0 + r, x0, y0]
+    return c.create_polygon(pts, smooth=True, fill=fill, outline=outline,
+                            width=width, tags=tags)
+
+def _draw_monitor_glyph(c, box, m, active, hover, s):
+    l, t, r, b = box
+    bw, bh = r - l, b - t
+    if bw < 9 or bh < 9:
+        return
+    tags = ("mon", m["key"])
+    rect = m["rect"]
+    aspect = (rect[2] - rect[0]) / float(max(1, rect[3] - rect[1]))
+    stand_h = max(4.0, bh * 0.24)
+    avail_h = max(4.0, bh - stand_h - 0.5)
+    body_w = min(bw * 0.95, avail_h * aspect)
+    body_h = body_w / aspect
+    if body_h > avail_h:
+        body_h = avail_h
+        body_w = body_h * aspect
+    cx = (l + r) / 2.0
+    x0, x1 = cx - body_w / 2.0, cx + body_w / 2.0
+    y0 = t + (bh - stand_h - body_h) / 2.0
+    y1 = y0 + body_h
+    base_y = b - 1.2
+
+    if active:
+        outline = accent_color
+        screen = "#f6dcb0"
+        number = "#9c5c08"
+        ring = 1.2
+    elif hover:
+        outline = accent_color
+        screen = "#fbf0dd"
+        number = accent_color
+        ring = 1.1
+    else:
+        outline = "#c3c4cc"
+        screen = "#e6e7ed"
+        number = "#8b8c95"
+        ring = 1.0
+
+    stand_col = "#b7b8c1"
+    base_w = max(6.0, body_w * 0.55)
+    _canvas_round_rect(c, cx - base_w / 2.0, base_y - 1.8, cx + base_w / 2.0, base_y + 0.4,
+                       1.0, fill=stand_col, tags=tags)
+    neck_w = max(1.8, body_w * 0.08)
+    c.create_polygon(cx - neck_w, y1 - 0.8, cx + neck_w, y1 - 0.8,
+                     cx + neck_w * 1.5, base_y - 1.8,
+                     cx - neck_w * 1.5, base_y - 1.8,
+                     fill=stand_col, outline="", tags=tags)
+
+    radius = max(1.2, min(2.6, body_h * 0.13))
+    _canvas_round_rect(c, x0, y0, x1, y1, radius,
+                       fill="#ffffff", outline=outline, width=ring, tags=tags)
+    inset_x = max(1.0, body_w * 0.045)
+    inset_top = max(1.0, body_h * 0.07)
+    inset_bottom = max(2.0, body_h * 0.18)
+    _canvas_round_rect(c, x0 + inset_x, y0 + inset_top, x1 - inset_x, y1 - inset_bottom,
+                       max(0.6, radius * 0.45), fill=screen, tags=tags)
+    if body_w >= 14 and body_h >= 10:
+        c.create_text(cx, (y0 + inset_top + y1 - inset_bottom) / 2.0,
+                      text=str(m.get("index", 0) + 1),
+                      fill=number, font=("Segoe UI", max(6, int(7 * s)), "bold"),
+                      tags=tags)
+
 def _draw_mini_map(canvas=None, width=None, height=None):
     c = canvas if canvas is not None else mini_map_canvas_ref
     if c is None:
@@ -2396,14 +2466,8 @@ def _draw_mini_map(canvas=None, width=None, height=None):
         s = _ui_scale()
         for m, x0, y0, x1, y1 in _mini_map_boxes(cw, ch):
             active = (target == "all" or target == m["key"])
-            fill = accent_color if active else "#dcdce2"
-            c.create_rectangle(x0, y0, x1, y1, fill=fill, outline="",
-                               tags=("mon", m["key"]))
-            c.create_text((x0 + x1) / 2.0, (y0 + y1) / 2.0,
-                          text=str(m.get("index", 0) + 1),
-                          fill="#ffffff" if active else "#6b6b70",
-                          font=("Segoe UI", max(6, int(7 * s)), "bold"),
-                          tags=("mon", m["key"]))
+            hover = (_mini_hover_key == m["key"]) and not active
+            _draw_monitor_glyph(c, (x0, y0, x1, y1), m, active, hover, s)
     except Exception:
         pass
 
@@ -2466,13 +2530,21 @@ def _map_key_under(event):
     return tags[1]
 
 def _on_map_motion(event):
+    global _mini_hover_key
     key = _map_key_under(event)
+    if key != _mini_hover_key:
+        _mini_hover_key = key
+        _draw_mini_map()
     if key:
         _show_monitor_outline(MONITOR_BY_KEY.get(key))
     else:
         _hide_monitor_outline()
 
 def _on_map_leave(event):
+    global _mini_hover_key
+    if _mini_hover_key is not None:
+        _mini_hover_key = None
+        _draw_mini_map()
     _hide_monitor_outline()
 
 def _on_map_click(event):
