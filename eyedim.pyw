@@ -2143,7 +2143,7 @@ def _show_color_picker_ui():
     win.withdraw()
     win.title(t("color_dialog_title"))
     try:
-        win.iconbitmap(_resource_path(os.path.join("assets", "feather.ico")))
+        win.iconbitmap(_resource_path(os.path.join("assets", "feather_window.ico")))
     except Exception:
         pass
     win.minsize(int(310 * scale), 1)
