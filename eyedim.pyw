@@ -363,7 +363,21 @@ preset_snapshot = None
 show_contrast = bool(_cfg.get("show_contrast", False))
 
 def target_values():
-    return all_values if target == "all" else monitor_values[target]
+    if target == "all":
+        if not monitor_values:
+            return all_values
+        return [max(vals[i] for vals in monitor_values.values()) for i in range(3)]
+    return monitor_values[target]
+
+def values_are_mixed(pos):
+    if target != "all" or len(monitor_values) < 2:
+        return False
+    return len({vals[pos] for vals in monitor_values.values()}) > 1
+
+def dim_is_mixed():
+    if target != "all" or len(dim_values) < 2:
+        return False
+    return len(set(dim_values.values())) > 1
 
 def target_dim():
     if target == "all":
@@ -578,18 +592,26 @@ def update_tray_icon():
     if icon_key != _tray_last_icon_key:
         tray_icon_ref.icon = create_text_icon(current_brightness)
         _tray_last_icon_key = icon_key
+    b_val = current_brightness
+    nl_val = current_night_light
+    c_val = current_contrast
+    if values_are_mixed(0):
+        b_val = f"≈{b_val}"
+    if values_are_mixed(1):
+        nl_val = f"≈{nl_val}"
+    if values_are_mixed(2):
+        c_val = f"≈{c_val}"
     if show_contrast:
-        title = TRANSLATIONS[LANG]["tooltip_format"].format(
-            current_brightness, current_night_light, current_contrast)
+        title = TRANSLATIONS[LANG]["tooltip_format"].format(b_val, nl_val, c_val)
     else:
-        title = TRANSLATIONS[LANG]["tooltip_format_short"].format(
-            current_brightness, current_night_light)
+        title = TRANSLATIONS[LANG]["tooltip_format_short"].format(b_val, nl_val)
     if target != "all":
         name = (MONITOR_BY_KEY.get(target) or {}).get("name") or ""
         if name:
             title = f"{name} · {title}"
     if current_dim > 0:
-        title = f"{title} | {t('dim')}: {current_dim}%"
+        d_val = f"≈{current_dim}" if dim_is_mixed() else f"{current_dim}"
+        title = f"{title} | {t('dim')}: {d_val}%"
     if title != _tray_last_title:
         tray_icon_ref.title = title
         _tray_last_title = title
@@ -636,13 +658,25 @@ def update_popup_labels_and_sliders():
         dim_slider_ref.set(current_dim, update_command=False)
 
     if brightness_label_ref:
-        brightness_label_ref.config(text=f"{current_brightness}")
+        text = f"{current_brightness}"
+        if values_are_mixed(0):
+            text = "≈" + text
+        brightness_label_ref.config(text=text)
     if night_label_ref:
-        night_label_ref.config(text=f"{current_night_light}")
+        text = f"{current_night_light}"
+        if values_are_mixed(1):
+            text = "≈" + text
+        night_label_ref.config(text=text)
     if contrast_label_ref:
-        contrast_label_ref.config(text=f"{current_contrast}")
+        text = f"{current_contrast}"
+        if values_are_mixed(2):
+            text = "≈" + text
+        contrast_label_ref.config(text=text)
     if dim_label_ref:
-        dim_label_ref.config(text=f"{current_dim}")
+        text = f"{current_dim}"
+        if dim_is_mixed():
+            text = "≈" + text
+        dim_label_ref.config(text=text)
     if mode_btn_redraw_ref:
         mode_btn_redraw_ref()
     if palette_btn_redraw_ref:
@@ -1552,83 +1586,88 @@ def draw_round_rect(canvas, w, h, color, radius=6):
 
 _eyedropper_icon_cache = {}
 
-def _render_eyedropper_photo(size=22, color="#444444"):
+def _render_eyedropper_photo(size=24, color="#444444"):
     key = (size, color)
     if key in _eyedropper_icon_cache:
         return _eyedropper_icon_cache[key]
 
-    from PIL import ImageTk
-    scale = 4
-    s = size * scale
-    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-    px = img.load()
-
-    cx = s * 0.45
-    cy = s * 0.54
-    r_out = s * 0.39
-    r_in = r_out * 0.56
-
-    for y in range(s):
-        for x in range(s):
-            dx = x - cx
-            dy = y - cy
-            dist = math.hypot(dx, dy)
-            if r_in - 1.5 <= dist <= r_out + 1.5:
-                ang = (math.degrees(math.atan2(dy, dx)) + 360.0) % 360.0
-                r, g, b = _hsv_to_rgb(ang, 0.92, 0.98)
-                a_out = min(1.0, max(0.0, (r_out + 1.2 - dist) / 2.2))
-                a_in = min(1.0, max(0.0, (dist - (r_in - 1.2)) / 2.2))
-                alpha = int(255 * min(a_out, a_in))
-                if alpha > 0:
-                    px[x, y] = (int(r), int(g), int(b), alpha)
-
-    pip = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-    d = ImageDraw.Draw(pip)
-    white = (255, 255, 255, 255)
-    subtle_edge = (90, 90, 98, 210)
+    from PIL import ImageTk, ImageFilter
+    s = size * 6
+    layer = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
     ar, ag, ab = _hex_to_rgb(color)
+    if 0.299 * ar + 0.587 * ag + 0.114 * ab < 60:
+        ar = int(ar + (255 - ar) * 0.45)
+        ag = int(ag + (255 - ag) * 0.45)
+        ab = int(ab + (255 - ab) * 0.45)
     acc = (ar, ag, ab, 255)
+    outline = (54, 55, 62, 255)
+    body = (247, 248, 251, 255)
+    metal = (140, 141, 151, 255)
+    ow = max(2, int(round(s * 0.030)))
+    cx = s / 2.0
 
-    inv_s2 = 0.70710678
-    ox, oy = s * 0.78, s * 0.22
+    bw = int(s * 0.22)
+    bh = int(s * 0.21)
+    bx = cx - bw / 2.0
+    by = s * 0.055
+    d.ellipse([bx, by, bx + bw, by + bh], fill=acc, outline=outline, width=ow)
+    d.arc([bx + s * 0.035, by + s * 0.03, bx + bw - s * 0.05, by + bh - s * 0.055],
+          start=110, end=230, fill=(255, 255, 255, 110), width=max(2, ow // 2))
 
-    def pt_uv(u, v):
-        return (ox + (-u + v) * inv_s2, oy + (u + v) * inv_s2)
+    collar_y = by + bh
+    collar_h = s * 0.032
+    collar_w = s * 0.10
+    d.rectangle([cx - collar_w / 2, collar_y, cx + collar_w / 2, collar_y + collar_h],
+                fill=metal, outline=outline, width=ow)
 
-    def poly_uv(uv_list, fill, outline=None):
-        d.polygon([pt_uv(u, v) for u, v in uv_list], fill=fill, outline=outline)
+    barrel_top = collar_y + collar_h
+    barrel_bottom = s * 0.64
+    barrel_w = s * 0.082
+    d.rounded_rectangle([cx - barrel_w / 2, barrel_top, cx + barrel_w / 2, barrel_bottom],
+                        radius=int(s * 0.012), fill=body, outline=outline, width=ow)
+    liquid_top = barrel_bottom - s * 0.14
+    d.rectangle([cx - barrel_w / 2 + ow, liquid_top,
+                 cx + barrel_w / 2 - ow, barrel_bottom - ow], fill=acc)
+    d.line([cx - barrel_w * 0.18, barrel_top + s * 0.02,
+            cx - barrel_w * 0.18, liquid_top - s * 0.01],
+           fill=(255, 255, 255, 110), width=max(2, ow // 2))
 
-    rb = s * 0.095
-    d.ellipse([ox - rb, oy - rb, ox + rb, oy + rb], fill=white, outline=subtle_edge, width=2)
-    cw = s * 0.145
-    ch = s * 0.048
-    poly_uv([(s * 0.065, -cw), (s * 0.065, cw), (s * 0.065 + ch, cw), (s * 0.065 + ch, -cw)],
-            fill=white, outline=subtle_edge)
-    bw = s * 0.072
-    nw = s * 0.032
-    poly_uv([
-        (s * 0.09, -bw), (s * 0.09, bw),
-        (s * 0.34, bw), (s * 0.42, nw),
-        (s * 0.49, nw), (s * 0.49, -nw),
-        (s * 0.42, -nw), (s * 0.34, -bw)
-    ], fill=white, outline=subtle_edge)
-    tx, ty = pt_uv(s * 0.49, 0)
-    d.ellipse([tx - nw, ty - nw, tx + nw, ty + nw], fill=white)
+    tip_end = s * 0.875
+    tip_half = s * 0.013
+    tip_wide = barrel_w / 2.0
+    cone = [(cx - tip_wide, barrel_bottom), (cx + tip_wide, barrel_bottom),
+            (cx + tip_half, tip_end), (cx - tip_half, tip_end)]
+    d.polygon(cone, fill=metal, outline=outline)
+    d.line(cone + [cone[0]], fill=outline, width=ow, joint="curve")
 
-    iw = s * 0.042
-    poly_uv([
-        (s * 0.125, -iw), (s * 0.125, iw),
-        (s * 0.275, iw), (s * 0.255, -iw)
-    ], fill=acc)
+    drop_y = s * 0.955
+    drop_r = s * 0.024
+    d.ellipse([cx - drop_r, drop_y - drop_r, cx + drop_r, drop_y + drop_r],
+              fill=acc, outline=outline, width=max(2, ow // 2))
+    d.polygon([(cx - drop_r * 0.8, drop_y - drop_r * 0.5),
+               (cx + drop_r * 0.8, drop_y - drop_r * 0.5),
+               (cx, drop_y - drop_r * 2.0)], fill=acc, outline=outline)
 
-    combined = Image.alpha_composite(img, pip)
-    final_img = combined.resize((size, size), Image.Resampling.LANCZOS)
+    rot = layer.rotate(-45, resample=Image.Resampling.BICUBIC, expand=True)
+    bbox = rot.getbbox()
+    if bbox:
+        rot = rot.crop(bbox)
+    side = max(rot.size)
+    square = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    square.alpha_composite(rot, ((side - rot.width) // 2, (side - rot.height) // 2))
+    pad = int(side * 0.04)
+    padded = Image.new("RGBA", (side + 2 * pad, side + 2 * pad), (0, 0, 0, 0))
+    padded.alpha_composite(square, (pad, pad))
+
+    final_img = padded.resize((size, size), Image.Resampling.LANCZOS).filter(
+        ImageFilter.UnsharpMask(radius=0.5, percent=80, threshold=2))
     photo = ImageTk.PhotoImage(final_img)
     _eyedropper_icon_cache[key] = photo
     return photo
 
 def draw_vector_eyedropper(canvas, x, y, color=DEFAULT_ACCENT):
-    photo = _render_eyedropper_photo(22, color=color)
+    photo = _render_eyedropper_photo(26, color=color)
     canvas.create_image(x, y, image=photo, anchor="center")
 
 def _sample_cursor_rgb():
@@ -3015,7 +3054,7 @@ def _show_popup_ui():
 
     brightness_label_ref = tk.Label(frame, text=f"{current_brightness}",
                                     font=("Segoe UI", 10), fg=TEXT_COLOR,
-                                    bg=PANEL_BG, width=3, anchor="e")
+                                    bg=PANEL_BG, width=4, anchor="e")
     brightness_label_ref.grid(row=1, column=3, sticky="e")
 
     canvas_moon = tk.Canvas(frame, width=int(26 * scale), height=int(22 * scale),
@@ -3031,7 +3070,7 @@ def _show_popup_ui():
 
     night_label_ref = tk.Label(frame, text=f"{current_night_light}",
                                font=("Segoe UI", 10), fg=TEXT_COLOR,
-                               bg=PANEL_BG, width=3, anchor="e")
+                               bg=PANEL_BG, width=4, anchor="e")
     night_label_ref.grid(row=2, column=3, sticky="e", pady=(int(2 * scale), 0))
 
     canvas_dim = tk.Canvas(frame, width=int(26 * scale), height=int(22 * scale),
@@ -3047,7 +3086,7 @@ def _show_popup_ui():
 
     dim_label_ref = tk.Label(frame, text=f"{current_dim}",
                              font=("Segoe UI", 10), fg=TEXT_COLOR,
-                             bg=PANEL_BG, width=3, anchor="e")
+                             bg=PANEL_BG, width=4, anchor="e")
     dim_label_ref.grid(row=3, column=3, sticky="e", pady=(int(2 * scale), 0))
 
     canvas_contrast = tk.Canvas(frame, width=int(26 * scale), height=int(22 * scale),
@@ -3063,7 +3102,7 @@ def _show_popup_ui():
 
     contrast_label_ref = tk.Label(frame, text=f"{current_contrast}",
                                   font=("Segoe UI", 10), fg=TEXT_COLOR,
-                                  bg=PANEL_BG, width=3, anchor="e")
+                                  bg=PANEL_BG, width=4, anchor="e")
     contrast_label_ref.grid(row=4, column=3, sticky="e", pady=(int(2 * scale), 0))
 
     btn_canvas = tk.Canvas(frame, height=int(30 * scale), bg=PANEL_BG,
@@ -3178,6 +3217,7 @@ def _show_popup_ui():
 
     win.bind("<FocusOut>", on_popup_focus_out)
     _refresh_target_ui()
+    update_popup_labels_and_sliders()
     win.focus_force()
     _raise_popup_above_dim()
 
