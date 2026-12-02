@@ -2680,17 +2680,19 @@ def _show_monitor_outline(m):
             w.attributes("-topmost", True)
             w.configure(bg=accent_color)
             w.geometry(f"{box[2] - box[0]}x{box[3] - box[1]}+{box[0]}+{box[1]}")
-            hwnd = w.winfo_id()
+            hwnd = _dim_root_hwnd(w) or w.winfo_id()
             SWP_NOACTIVATE = 0x0010
             SWP_NOMOVE = 0x0002
             SWP_NOSIZE = 0x0001
             GWL_EXSTYLE = -20
+            WS_EX_TRANSPARENT = 0x00000020
             WS_EX_TOOLWINDOW = 0x00000080
             WS_EX_NOACTIVATE = 0x08000000
             try:
                 ex = ctypes.windll.user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
                 ctypes.windll.user32.SetWindowLongW(
-                    hwnd, GWL_EXSTYLE, ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
+                    hwnd, GWL_EXSTYLE,
+                    ex | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
             except Exception:
                 pass
             ctypes.windll.user32.SetWindowPos(
@@ -2781,6 +2783,36 @@ def _dim_alpha(pct):
         p = 0.0
     return 0.0 if p <= 0.0 else min(0.995, p / 100.0 * 0.995)
 
+def _dim_root_hwnd(w):
+    try:
+        child = w.winfo_id()
+        u = ctypes.windll.user32
+        u.GetAncestor.restype = wintypes.HWND
+        u.GetAncestor.argtypes = [wintypes.HWND, ctypes.c_uint]
+        root = u.GetAncestor(child, 2)  # GA_ROOT
+        return root or child
+    except Exception:
+        return None
+
+def _make_click_through(hwnd):
+    if not hwnd:
+        return
+    try:
+        u = ctypes.windll.user32
+        GWL_EXSTYLE = -20
+        WS_EX_LAYERED = 0x00080000
+        WS_EX_TRANSPARENT = 0x00000020
+        WS_EX_TOOLWINDOW = 0x00000080
+        WS_EX_NOACTIVATE = 0x08000000
+        ex = u.GetWindowLongW(hwnd, GWL_EXSTYLE)
+        u.SetWindowLongW(hwnd, GWL_EXSTYLE,
+                         ex | WS_EX_LAYERED | WS_EX_TRANSPARENT |
+                         WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
+        u.SetWindowPos(hwnd, 0, 0, 0, 0, 0,
+                      0x0002 | 0x0001 | 0x0004 | 0x0020 | 0x0010)
+    except Exception:
+        pass
+
 def _create_dim_window(m):
     w = tk.Toplevel(root_window)
     l, t, r, b = m["rect"]
@@ -2790,21 +2822,7 @@ def _create_dim_window(m):
     w.attributes("-topmost", True)
     w.attributes("-alpha", 0.0)
     w.update_idletasks()
-    hwnd = w.winfo_id()
-    GWL_EXSTYLE = -20
-    WS_EX_LAYERED = 0x00080000
-    WS_EX_TRANSPARENT = 0x00000020
-    WS_EX_TOOLWINDOW = 0x00000080
-    WS_EX_NOACTIVATE = 0x08000000
-    try:
-        ex = ctypes.windll.user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-        ctypes.windll.user32.SetWindowLongW(
-            hwnd, GWL_EXSTYLE,
-            ex | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
-        ctypes.windll.user32.SetWindowPos(
-            hwnd, -1, 0, 0, 0, 0, 0x0002 | 0x0001 | 0x0010)
-    except Exception:
-        pass
+    _make_click_through(_dim_root_hwnd(w))
     return w
 
 def _raise_popup_above_dim():
@@ -2826,6 +2844,7 @@ def _apply_dim_overlays():
         pct = 0 if _dim_suppressed else dim_values.get(m["key"], 0)
         try:
             w.attributes("-alpha", _dim_alpha(pct))
+            _make_click_through(_dim_root_hwnd(w))
         except Exception:
             pass
 
