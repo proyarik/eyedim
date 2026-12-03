@@ -102,8 +102,8 @@ from eyedim_core import (
     monitor_gamma_pair,
     plan_brightness_restore,
 )
-from eyedim_brightness import (VcpWriter, advance_brightness,
-                               restore_brightness)
+from eyedim_brightness import (BrightnessWorker, VcpWriter,
+                               advance_brightness, restore_brightness)
 from eyedim_dimming import DimController
 from eyedim_gamma import apply_gamma_pairs
 from eyedim_winapi import Win32GammaApi
@@ -1323,11 +1323,13 @@ def _init_dxva2():
 
 _init_dxva2()
 
-_vcp_failures = 0
 VCP_MAX_FAILURES = 2
+brightness_worker_ref = None
 
 def _open_vcp_writers(on_fail):
-    if _vcp_failures >= VCP_MAX_FAILURES or _dxva2 is None:
+    failures = (brightness_worker_ref.vcp_failures
+                if brightness_worker_ref is not None else 0)
+    if failures >= VCP_MAX_FAILURES or _dxva2 is None:
         return None
     handles = []
     try:
@@ -1380,12 +1382,7 @@ def _close_vcp_writers(writers):
         w.thread.join(0.3)
 
 brightness_dirty = threading.Event()
-BRIGHTNESS_SPRING_DDC = 3.5
-BRIGHTNESS_SPRING_FAST = 7.0
-BRIGHTNESS_FRAME = 1.0 / 40
 GAMMA_RESTORE_DELAY = 0.12
-MAX_BRIGHTNESS_RETRIES = 3
-_brightness_force = True
 
 def _desired_snapshot():
     with _monitor_lock:
@@ -1399,136 +1396,24 @@ def _mark_applied(key, value):
     with _monitor_lock:
         last_applied_brightness[key] = int(value)
 
-def brightness_worker():
-    global _vcp_failures, _brightness_force
-    fail_streak = 0
-    pos = {}
-    vel = {}
-    last = {}
-    last_time = 0.0
-    writers = None
-    vcp_broken = threading.Event()
+def _write_sbc(idx, value):
+    with _display_io_lock:
+        sbc.set_brightness(int(value), display=idx)
 
-    def on_vcp_fail():
-        vcp_broken.set()
-        brightness_dirty.set()
-
-    def schedule_retry():
-        nonlocal fail_streak
-        if fail_streak < MAX_BRIGHTNESS_RETRIES:
-            fail_streak += 1
-            tm = threading.Timer(0.6 * fail_streak,
-                                 lambda: enqueue_brightness(None, force=True))
-            tm.daemon = True
-            tm.start()
-
-    def apply_hard():
-        nonlocal writers, fail_streak, last_time
-        _close_vcp_writers(writers)
-        writers = None
-        with _monitor_lock:
-            items = [
-                (key, monitor.values[0],
-                 _sbc_index(MONITOR_BY_KEY.get(key)))
-                for key, monitor in state.monitors.items()
-                if monitor.online and MONITOR_BY_KEY.get(key) is not None
-            ]
-        for key, val, idx in items:
-            if _shutting_down.is_set():
-                return False
-            if idx is None:
-                continue
-            try:
-                with _display_io_lock:
-                    sbc.set_brightness(int(val), display=idx)
-            except Exception:
-                schedule_retry()
-                return False
-            last[key] = int(val)
-            pos[key] = float(val)
-            vel[key] = 0.0
-            _mark_applied(key, int(val))
-        fail_streak = 0
-        last_time = time.monotonic()
-        schedule_gamma_restore(GAMMA_RESTORE_DELAY)
-        writers = _open_vcp_writers(on_vcp_fail)
-        return True
-
-    try:
-        while not _shutting_down.is_set():
-            if _brightness_force:
-                _brightness_force = False
-                if not apply_hard():
-                    _shutting_down.wait(0.5)
-                    continue
-            if vcp_broken.is_set():
-                vcp_broken.clear()
-                _vcp_failures += 1
-                _close_vcp_writers(writers)
-                writers = None
-                _brightness_force = True
-                continue
-
-            desired_snapshot, monitor_snapshot = _desired_snapshot()
-            active = [key for key, val in desired_snapshot.items()
-                      if key not in last or abs(pos.get(key, -1.0) - val) > 0.001]
-            if not writers and not active:
-                brightness_dirty.wait(0.25)
-                brightness_dirty.clear()
-                continue
-
-            now = time.monotonic()
-            dt = max(1e-3, min(0.05, now - last_time)) if last_time else BRIGHTNESS_FRAME
-            last_time = now
-            w = BRIGHTNESS_SPRING_DDC if writers else BRIGHTNESS_SPRING_FAST
-            broken = False
-            for key in list(desired_snapshot):
-                if _shutting_down.is_set():
-                    break
-                target_val = float(desired_snapshot[key])
-                p = pos.get(key, float(last.get(key, target_val)))
-                v = vel.get(key, 0.0)
-                val, p, v = advance_brightness(p, v, target_val, dt, w)
-                pos[key], vel[key] = p, v
-                if val == last.get(key):
-                    continue
-                m = monitor_snapshot.get(key)
-                if writers and key in writers:
-                    writers[key].post(val)
-                    last[key] = val
-                    _mark_applied(key, val)
-                elif m:
-                    idx = _sbc_index(m)
-                    if idx is None:
-                        last[key] = val
-                        continue
-                    try:
-                        with _display_io_lock:
-                            sbc.set_brightness(val, display=idx)
-                        last[key] = val
-                        _mark_applied(key, val)
-                        fail_streak = 0
-                        schedule_gamma_restore(GAMMA_RESTORE_DELAY)
-                    except Exception:
-                        schedule_retry()
-                        broken = True
-                        break
-            if broken:
-                _brightness_force = True
-                _shutting_down.wait(0.3)
-                continue
-
-            spent = time.monotonic() - now
-            if _shutting_down.wait(max(0.0, BRIGHTNESS_FRAME - spent)):
-                break
-    finally:
-        _close_vcp_writers(writers)
-
-brightness_thread = threading.Thread(target=brightness_worker, daemon=True)
-brightness_thread.start()
+brightness_worker_ref = BrightnessWorker(
+    snapshot=_desired_snapshot,
+    write_sbc=_write_sbc,
+    open_writers=_open_vcp_writers,
+    close_writers=_close_vcp_writers,
+    gamma_restore=lambda: schedule_gamma_restore(GAMMA_RESTORE_DELAY),
+    mark_applied=_mark_applied,
+    stop_event=_shutting_down,
+    dirty_event=brightness_dirty,
+    sbc_index=_sbc_index,
+)
+brightness_thread = brightness_worker_ref.start()
 
 def enqueue_brightness(value=None, force=False):
-    global _brightness_force
     if _shutting_down.is_set():
         return
     if value is not None:
@@ -1537,9 +1422,7 @@ def enqueue_brightness(value=None, force=False):
             for monitor in state.monitors.values():
                 if monitor.online:
                     monitor.values[0] = val
-    if force:
-        _brightness_force = True
-    brightness_dirty.set()
+    brightness_worker_ref.request(force=force)
 
 def restore_original_brightness(timeout=5.0):
     """Restore each monitor's original brightness.
@@ -1581,7 +1464,7 @@ _popup_icons_ref = None
 
 def refresh_monitors():
     global MONITORS, MONITOR_BY_KEY, dim_values
-    global original_brightness, _brightness_force, _state_revision
+    global original_brightness, _state_revision
     enum = enumerate_monitor_snapshot(logger=_tray_debug)
     if not enum.monitors and not enum.result.complete:
         return
@@ -1691,8 +1574,7 @@ def refresh_monitors():
         ui_call(_popup_refresh_ref)
         ui_call(update_popup_labels_and_sliders)
     ui_call(update_tray_icon)
-    _brightness_force = True
-    brightness_dirty.set()
+    brightness_worker_ref.request(force=True)
 
 def reapply_all():
     if _shutting_down.is_set():

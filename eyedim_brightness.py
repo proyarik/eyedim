@@ -77,6 +77,184 @@ class VcpWriter:
                 pass
 
 
+class BrightnessWorker:
+    """Brightness spring + DDC/VCP worker loop, with injected side effects."""
+
+    def __init__(self, *,
+                 snapshot: Callable[[], tuple[dict[str, int],
+                                              dict[str, Any]]],
+                 write_sbc: Callable[[int, int], None],
+                 open_writers: Callable[[Callable[[], None]], Any],
+                 close_writers: Callable[[Any], None],
+                 gamma_restore: Callable[[], None],
+                 mark_applied: Callable[[str, int], None],
+                 stop_event: Any,
+                 dirty_event: Any,
+                 sbc_index: Callable[[Mapping[str, Any]], int | None],
+                 spring_ddc: float = 3.5,
+                 spring_fast: float = 7.0,
+                 frame: float = 1.0 / 40,
+                 max_retries: int = 3,
+                 vcp_max_failures: int = 2):
+        self._snapshot = snapshot
+        self._write_sbc = write_sbc
+        self._open_writers = open_writers
+        self._close_writers = close_writers
+        self._gamma_restore = gamma_restore
+        self._mark_applied = mark_applied
+        self._stop = stop_event
+        self._dirty = dirty_event
+        self._sbc_index = sbc_index
+        self._spring_ddc = spring_ddc
+        self._spring_fast = spring_fast
+        self._frame = frame
+        self._max_retries = max_retries
+        self.vcp_max_failures = vcp_max_failures
+        self.vcp_failures = 0
+        self.force = True
+        self.thread: threading.Thread | None = None
+        self._fail_streak = 0
+        self._pos: dict[str, float] = {}
+        self._vel: dict[str, float] = {}
+        self._last: dict[str, int] = {}
+        self._last_time = 0.0
+        self._writers = None
+        self._vcp_broken = threading.Event()
+
+    def start(self):
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+        return self.thread
+
+    def request(self, force: bool = False) -> None:
+        if force:
+            self.force = True
+        self._dirty.set()
+
+    def wake(self) -> None:
+        self._dirty.set()
+
+    def _on_vcp_fail(self) -> None:
+        self._vcp_broken.set()
+        self._dirty.set()
+
+    def _schedule_retry(self) -> None:
+        if self._stop.is_set():
+            return
+        if self._fail_streak < self._max_retries:
+            self._fail_streak += 1
+            timer = threading.Timer(
+                0.6 * self._fail_streak,
+                lambda: self.request(force=True))
+            timer.daemon = True
+            timer.start()
+
+    def _apply_hard(self) -> bool:
+        self._close_writers(self._writers)
+        self._writers = None
+        targets, monitors = self._snapshot()
+        for key, value in targets.items():
+            if self._stop.is_set():
+                return False
+            monitor = monitors.get(key)
+            if monitor is None:
+                continue
+            idx = self._sbc_index(monitor)
+            if idx is None:
+                continue
+            try:
+                self._write_sbc(idx, int(value))
+            except Exception:
+                self._schedule_retry()
+                return False
+            self._last[key] = int(value)
+            self._pos[key] = float(value)
+            self._vel[key] = 0.0
+            self._mark_applied(key, int(value))
+        self._fail_streak = 0
+        self._last_time = time.monotonic()
+        self._gamma_restore()
+        self._writers = self._open_writers(self._on_vcp_fail)
+        return True
+
+    def run(self) -> None:
+        try:
+            while not self._stop.is_set():
+                if self.force:
+                    self.force = False
+                    if not self._apply_hard():
+                        self._stop.wait(0.5)
+                        continue
+                if self._vcp_broken.is_set():
+                    self._vcp_broken.clear()
+                    self.vcp_failures += 1
+                    self._close_writers(self._writers)
+                    self._writers = None
+                    self.force = True
+                    continue
+
+                targets, monitors = self._snapshot()
+                active = [
+                    key for key, value in targets.items()
+                    if key not in self._last
+                    or abs(self._pos.get(key, -1.0) - value) > 0.001
+                ]
+                if not self._writers and not active:
+                    self._dirty.wait(0.25)
+                    self._dirty.clear()
+                    continue
+
+                now = time.monotonic()
+                dt = (max(1e-3, min(0.05, now - self._last_time))
+                      if self._last_time else self._frame)
+                self._last_time = now
+                w = (self._spring_ddc if self._writers
+                     else self._spring_fast)
+                broken = False
+                for key in list(targets):
+                    if self._stop.is_set():
+                        break
+                    target_val = float(targets[key])
+                    p = self._pos.get(
+                        key, float(self._last.get(key, target_val)))
+                    v = self._vel.get(key, 0.0)
+                    value, p, v = advance_brightness(
+                        p, v, target_val, dt, w)
+                    self._pos[key], self._vel[key] = p, v
+                    if value == self._last.get(key):
+                        continue
+                    monitor = monitors.get(key)
+                    if self._writers and key in self._writers:
+                        self._writers[key].post(value)
+                        self._last[key] = value
+                        self._mark_applied(key, value)
+                    elif monitor:
+                        idx = self._sbc_index(monitor)
+                        if idx is None:
+                            self._last[key] = value
+                            continue
+                        try:
+                            self._write_sbc(idx, value)
+                            self._last[key] = value
+                            self._mark_applied(key, value)
+                            self._fail_streak = 0
+                            self._gamma_restore()
+                        except Exception:
+                            self._schedule_retry()
+                            broken = True
+                            break
+                if broken:
+                    self.force = True
+                    self._stop.wait(0.3)
+                    continue
+
+                spent = time.monotonic() - now
+                if self._stop.wait(max(0.0, self._frame - spent)):
+                    break
+        finally:
+            self._close_writers(self._writers)
+
+
 def restore_brightness(plan: RestorePlan,
                        write: Callable[[int, int], None],
                        lock: Any,

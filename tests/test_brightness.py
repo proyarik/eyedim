@@ -9,6 +9,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from eyedim_brightness import (  # noqa: E402
+    BrightnessWorker,
     VcpWriter,
     advance_brightness,
     restore_brightness,
@@ -201,6 +202,68 @@ class TestVcpWriter(unittest.TestCase):
         writer.thread.join(1)
         self.assertEqual(self.dxva2.calls, [])
         self.assertEqual(self.dxva2.destroyed, [7])
+
+
+class TestBrightnessWorker(unittest.TestCase):
+    def _worker(self, targets, monitors, write=None):
+        self.writes = []
+        self.marks = []
+        self.gamma = []
+        self.opened = []
+        self.closed = []
+        self.stop = threading.Event()
+        self.dirty = threading.Event()
+        worker = BrightnessWorker(
+            snapshot=lambda: (dict(targets), dict(monitors)),
+            write_sbc=write or (lambda idx, value: self.writes.append(
+                (idx, value))),
+            open_writers=lambda on_fail: self.opened.append(on_fail) or None,
+            close_writers=lambda writers: self.closed.append(writers),
+            gamma_restore=lambda: self.gamma.append(1),
+            mark_applied=lambda key, value: self.marks.append((key, value)),
+            stop_event=self.stop,
+            dirty_event=self.dirty,
+            sbc_index=lambda monitor: monitor.get("sbc_index"),
+            max_retries=0,
+        )
+        return worker
+
+    def test_apply_hard_writes_and_marks(self):
+        worker = self._worker(
+            {"a": 50}, {"a": {"key": "a", "sbc_index": 0}})
+        self.assertTrue(worker._apply_hard())
+        self.assertEqual(self.writes, [(0, 50)])
+        self.assertEqual(self.marks, [("a", 50)])
+        self.assertEqual(self.gamma, [1])
+        self.assertEqual(len(self.opened), 1)
+
+    def test_apply_hard_failure_returns_false(self):
+        def write(idx, value):
+            raise OSError("ddc")
+
+        worker = self._worker(
+            {"a": 50}, {"a": {"key": "a", "sbc_index": 0}}, write)
+        self.assertFalse(worker._apply_hard())
+        self.assertEqual(self.marks, [])
+        self.assertEqual(self.opened, [])
+
+    def test_run_writes_and_stops(self):
+        worker = self._worker(
+            {"a": 100}, {"a": {"key": "a", "sbc_index": 0}})
+        thread = worker.start()
+        self.assertTrue(wait_for(lambda: self.writes))
+        self.stop.set()
+        self.dirty.set()
+        thread.join(2)
+        self.assertFalse(thread.is_alive())
+
+    def test_stop_before_start(self):
+        worker = self._worker(
+            {"a": 100}, {"a": {"key": "a", "sbc_index": 0}})
+        self.stop.set()
+        thread = worker.start()
+        thread.join(2)
+        self.assertFalse(thread.is_alive())
 
 
 if __name__ == "__main__":
