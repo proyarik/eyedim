@@ -7,6 +7,7 @@ model they will be replaced with.
 
 from __future__ import annotations
 
+from collections.abc import MutableMapping
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 
@@ -297,3 +298,32 @@ class AppState:
         }
         data.update(prefs)
         return data
+
+
+class DimMap(MutableMapping[str, int]):
+    """Mapping view of per-monitor dim values backed by AppState.
+
+    Lets the application keep using ``dim_values[key]`` while MonitorState
+    stays the single source of truth.
+    """
+
+    def __init__(self, state: AppState):
+        self._state = state
+
+    def __getitem__(self, key: str) -> int:
+        return self._state.monitors[key].dim
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self._state.monitors[key].dim = _clamp(value, 0)
+
+    def __delitem__(self, key: str) -> None:
+        del self._state.monitors[key]
+
+    def __iter__(self):
+        return iter(self._state.monitors)
+
+    def __len__(self) -> int:
+        return len(self._state.monitors)
+
+    def __repr__(self) -> str:
+        return f"DimMap({dict(self)!r})"

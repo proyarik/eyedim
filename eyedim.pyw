@@ -112,7 +112,7 @@ from eyedim_monitors import (
     sbc_index as _sbc_index,
 )
 from eyedim_refresh import MonitorView, RefreshInput, plan_refresh
-from eyedim_state import AppState, MonitorState
+from eyedim_state import AppState, DimMap, MonitorState
 
 # --- SYSTEM CONSTANTS ---
 DWMWA_WINDOW_CORNER_PREFERENCE = 33
@@ -627,7 +627,7 @@ state = AppState.from_config(
 all_values = state.all_values
 monitor_values = {
     key: m.values for key, m in state.monitors.items()}
-dim_values = {key: m.dim for key, m in state.monitors.items()}
+dim_values = DimMap(state)
 target = state.target
 dim_all = state.dim_all
 original_brightness = {
@@ -1800,7 +1800,6 @@ def refresh_monitors():
             meta_by_key = {m["key"]: m for m in new}
             new_state_monitors = {}
             new_monitor_values = {}
-            new_dims = {}
             for key, rm in outcome.monitors.items():
                 meta = meta_by_key.get(key, {})
                 ms = MonitorState.from_entry(
@@ -1813,7 +1812,6 @@ def refresh_monitors():
                 )
                 new_state_monitors[key] = ms
                 new_monitor_values[key] = ms.values
-                new_dims[key] = rm.dim
             state.monitors = new_state_monitors
             state.order = list(outcome.monitors)
             state.target = outcome.target
@@ -1821,7 +1819,7 @@ def refresh_monitors():
             state.dim_all = dim_all
             state.show_contrast = show_contrast
             monitor_values = new_monitor_values
-            dim_values = new_dims
+            dim_values = DimMap(state)
             target = outcome.target
             current_brightness, current_night_light, current_contrast = target_values()
             current_dim = target_dim()
@@ -4072,6 +4070,10 @@ def _reset_dim():
 
 def _write_target_dim(val):
     global dim_all, _state_revision
+    try:
+        val = max(0, min(100, int(val)))
+    except Exception:
+        val = 0
     with _monitor_lock:
         if target == "all":
             dim_all = val

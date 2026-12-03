@@ -8,6 +8,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from eyedim_state import (  # noqa: E402
     AppState,
+    DimMap,
     MonitorState,
     Selection,
     bootstrap_last_applied,
@@ -66,6 +67,36 @@ class TestMonitorStateFromEntry(unittest.TestCase):
         self.assertEqual(m.values, [100, 0, 50])
         self.assertEqual(m.dim, 100)
         self.assertEqual(m.order, -1)
+
+
+class TestDimMap(unittest.TestCase):
+    def _state(self):
+        state = AppState()
+        state.monitors["a"] = MonitorState(key="a", dim=5)
+        state.monitors["b"] = MonitorState(key="b", dim=0)
+        state.order = ["a", "b"]
+        return state
+
+    def test_view_is_backed_by_monitor_state(self):
+        state = self._state()
+        dims = DimMap(state)
+        self.assertEqual(dims["a"], 5)
+        self.assertEqual(dims.get("b"), 0)
+        self.assertEqual(dims.get("missing", 7), 7)
+        dims["a"] = 50
+        self.assertEqual(state.monitors["a"].dim, 50)
+        dims["b"] = 150
+        self.assertEqual(state.monitors["b"].dim, 100)
+        self.assertEqual(dict(dims), {"a": 50, "b": 100})
+        self.assertEqual(len(dims), 2)
+        self.assertIn("a", dims)
+
+    def test_iteration_and_values(self):
+        state = self._state()
+        dims = DimMap(state)
+        self.assertEqual(list(dims), ["a", "b"])
+        self.assertEqual(sorted(dims.values()), [0, 5])
+        self.assertEqual(dict(dims.items()), {"a": 5, "b": 0})
 
 
 class TestBootstrapBrightness(unittest.TestCase):
