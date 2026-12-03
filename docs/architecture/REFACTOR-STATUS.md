@@ -24,11 +24,12 @@
 | `660209e` | 3d: `eyedim_winapi.Win32GammaApi` |
 | `01962ee` | 3e: `eyedim_dimming.DimController` |
 | `7704a0c` | 3f (частично): `restore_brightness` в `eyedim_brightness` |
+| `b6aa521` | 3f (частично): `VcpWriter` в `eyedim_brightness` |
 
 Проверки на момент чекпоинта:
 
 - `python -m py_compile` всех модулей — OK.
-- `python -m unittest discover -s tests -p "test_*.py"` — **167/167 OK**.
+- `python -m unittest discover -s tests -p "test_*.py"` — **172/172 OK**.
 - PyInstaller `--onedir` собирается, все `eyedim_*` модули в архиве.
 - Live smoke на двух iiyama: старт, popup/tray, set brightness/night/dim, target, refresh,
   offline-монитор, save; после quit яркость 16/16, гамма нейтральна.
@@ -45,8 +46,8 @@
 
 ## Что осталось
 
-1. **3f. Brightness worker**: вынести VCP-writer/spring/retry loop в
-   `eyedim_brightness.py` с инъекцией `sbc`/VCP; restore и spring уже вынесены.
+1. **3f. Brightness worker**: вынести spring/retry loop в `eyedim_brightness.py`
+   с инъекцией `sbc`/VCP; spring, restore и `VcpWriter` уже вынесены.
 2. **4. UI/tray/app**:
    - `eyedim_ui/` — popup, sliders, color picker, about, mini-map, panel test;
    - `eyedim_tray.py` — pystray;
