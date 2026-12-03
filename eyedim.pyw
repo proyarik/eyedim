@@ -112,7 +112,13 @@ from eyedim_monitors import (
     sbc_index as _sbc_index,
 )
 from eyedim_refresh import MonitorView, RefreshInput, plan_refresh
-from eyedim_state import AppState, DimMap, MonitorState
+from eyedim_state import (
+    AppState,
+    DimMap,
+    LastAppliedMap,
+    MonitorState,
+    OriginalMap,
+)
 
 # --- SYSTEM CONSTANTS ---
 DWMWA_WINDOW_CORNER_PREFERENCE = 33
@@ -630,11 +636,8 @@ monitor_values = {
 dim_values = DimMap(state)
 target = state.target
 dim_all = state.dim_all
-original_brightness = {
-    key: m.original_brightness for key, m in state.monitors.items()}
-last_applied_brightness = {
-    key: m.last_applied_brightness
-    for key, m in state.monitors.items()}
+original_brightness = OriginalMap(state)
+last_applied_brightness = LastAppliedMap(state)
 show_contrast = state.show_contrast
 preset_active = state.preset_active
 preset_snapshot = None
@@ -1794,7 +1797,7 @@ def refresh_monitors():
         if _state_revision != revision:
             conflict = True
         else:
-            original_brightness = dict(outcome.originals)
+            old_last = dict(last_applied_brightness)
             MONITORS = new
             MONITOR_BY_KEY = {m["key"]: m for m in new}
             meta_by_key = {m["key"]: m for m in new}
@@ -1818,6 +1821,10 @@ def refresh_monitors():
             state.all_values = all_values
             state.dim_all = dim_all
             state.show_contrast = show_contrast
+            state.set_original_map(outcome.originals)
+            state.orphan_last_applied = {
+                key: value for key, value in old_last.items()
+                if key not in new_state_monitors}
             monitor_values = new_monitor_values
             dim_values = DimMap(state)
             target = outcome.target

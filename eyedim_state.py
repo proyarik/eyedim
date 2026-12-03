@@ -141,6 +141,8 @@ class AppState:
     dim_all: int = 0
     preset: PresetSnapshot | None = None
     show_contrast: bool = False
+    orphan_originals: dict[str, int | None] = field(default_factory=dict)
+    orphan_last_applied: dict[str, int | None] = field(default_factory=dict)
 
     # ---- derived selection ------------------------------------------------
     def live_monitors(self) -> list[MonitorState]:
@@ -187,6 +189,45 @@ class AppState:
     @property
     def preset_active(self) -> bool:
         return self.preset is not None
+
+    # ---- originals / last applied (live + orphaned monitors) --------------
+    def original_map(self) -> dict[str, int | None]:
+        result = dict(self.orphan_originals)
+        result.update({
+            key: m.original_brightness
+            for key, m in self.monitors.items()
+        })
+        return result
+
+    def last_applied_map(self) -> dict[str, int | None]:
+        result = dict(self.orphan_last_applied)
+        result.update({
+            key: m.last_applied_brightness
+            for key, m in self.monitors.items()
+        })
+        return result
+
+    def set_original_map(self, values: Mapping[str, int | None]) -> None:
+        orphans: dict[str, int | None] = {}
+        for key, value in values.items():
+            value = valid_original_brightness(value)
+            m = self.monitors.get(key)
+            if m is not None:
+                m.original_brightness = value
+            else:
+                orphans[key] = value
+        self.orphan_originals = orphans
+
+    def set_last_applied_map(self, values: Mapping[str, int | None]) -> None:
+        orphans: dict[str, int | None] = {}
+        for key, value in values.items():
+            value = valid_original_brightness(value)
+            m = self.monitors.get(key)
+            if m is not None:
+                m.last_applied_brightness = value
+            else:
+                orphans[key] = value
+        self.orphan_last_applied = orphans
 
     # ---- config -----------------------------------------------------------
     @classmethod
@@ -268,6 +309,15 @@ class AppState:
             )
         target = raw.get("target")
         state.target = target if target in state.monitors else "all"
+        if isinstance(saved_orig_raw, Mapping):
+            for key, value in saved_orig_raw.items():
+                if key not in state.monitors:
+                    state.orphan_originals[key] = \
+                        valid_original_brightness(value)
+        for key, value in saved_last.items():
+            if key not in state.monitors:
+                state.orphan_last_applied[key] = \
+                    valid_original_brightness(value)
         return state
 
     def to_config(self, preferences: Mapping[str, Any] | None = None,
@@ -286,12 +336,14 @@ class AppState:
             "dim_monitors": {key: int(m.dim)
                              for key, m in self.monitors.items()},
             "original_brightness": {
-                key: m.original_brightness
-                for key, m in self.monitors.items()
+                **self.orphan_originals,
+                **{key: m.original_brightness
+                   for key, m in self.monitors.items()},
             },
             "last_applied_brightness": {
-                key: m.last_applied_brightness
-                for key, m in self.monitors.items()
+                **self.orphan_last_applied,
+                **{key: m.last_applied_brightness
+                   for key, m in self.monitors.items()},
             },
             "show_contrast": bool(self.show_contrast),
             "clean_exit": bool(clean_exit),
@@ -327,3 +379,63 @@ class DimMap(MutableMapping[str, int]):
 
     def __repr__(self) -> str:
         return f"DimMap({dict(self)!r})"
+
+
+class _MonitorFieldMap(MutableMapping[str, int | None]):
+    """Mapping view of an int|None field on MonitorState plus orphan keys."""
+
+    _field = ""
+    _orphan_attr = ""
+
+    def __init__(self, state: AppState):
+        self._state = state
+
+    def _orphans(self) -> dict[str, int | None]:
+        return getattr(self._state, self._orphan_attr)
+
+    def __getitem__(self, key: str) -> int | None:
+        monitor = self._state.monitors.get(key)
+        if monitor is not None:
+            return getattr(monitor, self._field)
+        return self._orphans()[key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        value = valid_original_brightness(value)
+        monitor = self._state.monitors.get(key)
+        if monitor is not None:
+            setattr(monitor, self._field, value)
+        else:
+            self._orphans()[key] = value
+
+    def __delitem__(self, key: str) -> None:
+        monitor = self._state.monitors.get(key)
+        if monitor is not None:
+            setattr(monitor, self._field, None)
+        else:
+            del self._orphans()[key]
+
+    def __iter__(self):
+        seen = set()
+        for key in self._state.monitors:
+            yield key
+            seen.add(key)
+        for key in self._orphans():
+            if key not in seen:
+                yield key
+
+    def __len__(self) -> int:
+        extra = set(self._orphans()) - set(self._state.monitors)
+        return len(self._state.monitors) + len(extra)
+
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}({dict(self)!r})"
+
+
+class OriginalMap(_MonitorFieldMap):
+    _field = "original_brightness"
+    _orphan_attr = "orphan_originals"
+
+
+class LastAppliedMap(_MonitorFieldMap):
+    _field = "last_applied_brightness"
+    _orphan_attr = "orphan_last_applied"

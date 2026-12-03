@@ -9,7 +9,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from eyedim_state import (  # noqa: E402
     AppState,
     DimMap,
+    LastAppliedMap,
     MonitorState,
+    OriginalMap,
     Selection,
     bootstrap_last_applied,
     bootstrap_original_brightness,
@@ -97,6 +99,76 @@ class TestDimMap(unittest.TestCase):
         self.assertEqual(list(dims), ["a", "b"])
         self.assertEqual(sorted(dims.values()), [0, 5])
         self.assertEqual(dict(dims.items()), {"a": 5, "b": 0})
+
+
+class TestOriginalAndLastAppliedMaps(unittest.TestCase):
+    def _state(self):
+        state = AppState()
+        state.monitors["a"] = MonitorState(
+            key="a", original_brightness=10, last_applied_brightness=11)
+        state.monitors["b"] = MonitorState(
+            key="b", original_brightness=0, last_applied_brightness=0)
+        state.order = ["a", "b"]
+        state.orphan_originals = {"gone": 12}
+        state.orphan_last_applied = {"gone": 13}
+        return state
+
+    def test_original_map_reads_live_and_orphans(self):
+        state = self._state()
+        originals = OriginalMap(state)
+        self.assertEqual(originals["a"], 10)
+        self.assertEqual(originals["gone"], 12)
+        self.assertEqual(dict(originals), {"a": 10, "b": 0, "gone": 12})
+        self.assertEqual(len(originals), 3)
+
+    def test_original_map_writes(self):
+        state = self._state()
+        originals = OriginalMap(state)
+        originals["a"] = 50
+        self.assertEqual(state.monitors["a"].original_brightness, 50)
+        originals["gone"] = 0
+        self.assertEqual(state.orphan_originals["gone"], 0)
+        originals["new"] = 101
+        self.assertIsNone(state.orphan_originals["new"])
+
+    def test_last_applied_map(self):
+        state = self._state()
+        last = LastAppliedMap(state)
+        self.assertEqual(last["a"], 11)
+        self.assertEqual(last["gone"], 13)
+        last["a"] = 25
+        self.assertEqual(state.monitors["a"].last_applied_brightness, 25)
+        self.assertEqual(dict(last), {"a": 25, "b": 0, "gone": 13})
+
+    def test_set_original_and_last_maps_move_orphans(self):
+        state = self._state()
+        state.set_original_map({"a": 1, "gone": 2, "new": 3})
+        self.assertEqual(state.monitors["a"].original_brightness, 1)
+        self.assertEqual(state.orphan_originals, {"gone": 2, "new": 3})
+        state.set_last_applied_map({"a": 4, "gone": 5})
+        self.assertEqual(state.monitors["a"].last_applied_brightness, 4)
+        self.assertEqual(state.orphan_last_applied, {"gone": 5})
+
+    def test_to_config_includes_orphans(self):
+        state = self._state()
+        out = state.to_config()
+        self.assertEqual(out["original_brightness"]["gone"], 12)
+        self.assertEqual(out["last_applied_brightness"]["gone"], 13)
+        self.assertEqual(out["original_brightness"]["a"], 10)
+
+    def test_orphans_roundtrip_through_config(self):
+        state = self._state()
+        out = state.to_config()
+        state2 = AppState.from_config(
+            out, [mon("a")], current_brightness={"a": 10})
+        self.assertEqual(state2.orphan_originals.get("gone"), 12)
+        self.assertEqual(state2.orphan_last_applied.get("gone"), 13)
+        self.assertEqual(OriginalMap(state2)["gone"], 12)
+        self.assertEqual(LastAppliedMap(state2)["gone"], 13)
+        # b was live before the restart but is missing from the enumeration
+        # now, so its values are kept as orphans too.
+        self.assertEqual(state2.orphan_originals.get("b"), 0)
+        self.assertEqual(state2.orphan_last_applied.get("b"), 0)
 
 
 class TestBootstrapBrightness(unittest.TestCase):
