@@ -104,6 +104,9 @@ from collections import OrderedDict
 DWMWA_WINDOW_CORNER_PREFERENCE = 33
 DWMWA_USE_IMMERSIVE_DARK_MODE = 20
 DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
+_DPI_CONTEXT_MASK = (1 << (ctypes.sizeof(ctypes.c_void_p) * 8)) - 1
+_DPI_AWARE_CONTEXT = ctypes.c_void_p(
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 & _DPI_CONTEXT_MASK)
 # --- DPI / CLEARTYPE (process level, must run before Tk) ---
 def _enable_process_dpi_awareness():
     try:
@@ -226,11 +229,11 @@ try:
     _user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
     _user32.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
     _user32.SetThreadDpiAwarenessContext(
-        ctypes.c_void_p(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
+        _DPI_AWARE_CONTEXT)
 except Exception:
     pass
 
-APP_VERSION = "v2.3.10"
+APP_VERSION = "v2.3.11"
 DONATE_URL = "https://your-donation-link.com"
 PROJECT_URL = "https://proyarik.github.io/eyedim/"
 
@@ -941,7 +944,7 @@ def tk_thread_main():
         _user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
         _user32.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
         _user32.SetThreadDpiAwarenessContext(
-            ctypes.c_void_p(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
+            _DPI_AWARE_CONTEXT)
     except Exception:
         pass
 
@@ -1095,12 +1098,25 @@ def _ui_scale():
         return 1.0
 
 _ui_photo_cache = OrderedDict()
-_UI_CACHE_MAX = 192
+_ui_transient_cache = OrderedDict()
+_UI_CACHE_MAX = 512
+_UI_TRANSIENT_MAX = 32
+
+def _is_transient_photo_key(key):
+    if not isinstance(key, tuple) or not key:
+        return False
+    if key[0] in ("mon", "thumb", "link"):
+        return True
+    try:
+        return accent_color in key[1:]
+    except Exception:
+        return False
 
 def _ui_photo(key, w, h, paint, supersample=4):
-    cached = _ui_photo_cache.get(key)
+    cache = _ui_transient_cache if _is_transient_photo_key(key) else _ui_photo_cache
+    cached = cache.get(key)
     if cached is not None:
-        _ui_photo_cache.move_to_end(key)
+        cache.move_to_end(key)
         return cached
     w = max(1, int(round(w)))
     h = max(1, int(round(h)))
@@ -1109,9 +1125,10 @@ def _ui_photo(key, w, h, paint, supersample=4):
     img = img.resize((w, h), Image.Resampling.BOX)
     from PIL import ImageTk
     photo = ImageTk.PhotoImage(img)
-    _ui_photo_cache[key] = photo
-    if len(_ui_photo_cache) > _UI_CACHE_MAX:
-        _ui_photo_cache.popitem(last=False)
+    cache[key] = photo
+    limit = _UI_TRANSIENT_MAX if cache is _ui_transient_cache else _UI_CACHE_MAX
+    if len(cache) > limit:
+        cache.popitem(last=False)
     return photo
 
 def _ui_font(size, bold=True):
@@ -1127,6 +1144,7 @@ def _ui_font(size, bold=True):
 
 def _ui_clear_photo_cache():
     _ui_photo_cache.clear()
+    _ui_transient_cache.clear()
     try:
         _spectrum_photo_cache.clear()
         _eyedropper_icon_cache.clear()
@@ -4050,7 +4068,7 @@ def _show_test_launcher():
     frame.pack(fill=tk.BOTH, expand=True)
     tk.Label(frame, text="Eyedim", font=("Segoe UI", 13, "bold"),
              fg=TEXT_COLOR, bg=PANEL_BG).pack(anchor="w")
-    hint = ("Проверка матрицы: щелчок — далее, правая кнопка — назад, Esc — выход.") if LANG == "ru" else \
+    hint = ("Управление яркостью, ночным светом и контрастом.") if LANG == "ru" else \
            ("Brightness, night light and contrast controls.")
     tk.Label(frame, text=hint, font=("Segoe UI", 8), fg=MUTED_COLOR, bg=PANEL_BG,
              justify="left", anchor="w", wraplength=int(230 * scale)).pack(anchor="w", pady=(2, 8))
@@ -4487,7 +4505,7 @@ def _open_panel_test():
         user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
         user32.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
         old_ctx = user32.SetThreadDpiAwarenessContext(
-            ctypes.c_void_p(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
+            _DPI_AWARE_CONTEXT)
     except Exception:
         old_ctx = None
     screens = []
@@ -4699,7 +4717,7 @@ def _wheel_thread_main(ready):
         user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
         user32.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
         user32.SetThreadDpiAwarenessContext(
-            ctypes.c_void_p(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
+            _DPI_AWARE_CONTEXT)
     except Exception:
         pass
 
