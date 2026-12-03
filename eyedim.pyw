@@ -94,7 +94,6 @@ import webbrowser
 import io
 import json
 import re
-import hashlib
 import time
 from collections import OrderedDict
 
@@ -107,6 +106,11 @@ from eyedim_core import (
     monitor_gamma_pair,
     plan_brightness_restore,
     valid_original_brightness as _valid_original_brightness,
+)
+from eyedim_monitors import (
+    enumerate_monitor_dicts,
+    enumerate_monitors,
+    sbc_index as _sbc_index,
 )
 
 # --- SYSTEM CONSTANTS ---
@@ -586,148 +590,6 @@ def read_all_brightness():
     except Exception:
         return []
 
-def _monitor_interface_id(device_name):
-    try:
-        dev = win32api.EnumDisplayDevices(device_name, 0, 1)
-        return dev.DeviceID or device_name
-    except Exception:
-        return device_name
-
-def _monitor_friendly_name(device_name):
-    try:
-        dev = win32api.EnumDisplayDevices(device_name, 0, 0)
-        name = (dev.DeviceString or "").strip()
-        return name or device_name
-    except Exception:
-        return device_name
-
-def _monitor_key(iface_id):
-    return hashlib.sha1(iface_id.encode("utf-8", "ignore")).hexdigest()[:10]
-
-def enumerate_monitors():
-    monitors = []
-    failures = []
-    try:
-        raw_monitors = win32api.EnumDisplayMonitors()
-    except Exception as exc:
-        raw_monitors = []
-        _tray_debug(f"monitor enumeration failed: {exc!r}")
-    # Handle each display independently: one broken monitor must not hide
-    # the others from the app.
-    for handle, _dc, rect in raw_monitors:
-        try:
-            info = win32api.GetMonitorInfo(handle.handle)
-            device = info.get("Device", "")
-            iface = _monitor_interface_id(device)
-            monitors.append({
-                "key": _monitor_key(iface),
-                "iface": iface,
-                "device": device,
-                "name": _monitor_friendly_name(device),
-                "rect": (int(rect[0]), int(rect[1]), int(rect[2]), int(rect[3])),
-                "hmon": handle.handle,
-                "primary": bool(info.get("Flags", 0) & 1),
-            })
-        except Exception as exc:
-            failures.append(exc)
-    if failures:
-        _tray_debug(
-            f"monitor enumeration: skipped {len(failures)} display(s): "
-            f"{failures[0]!r}")
-    if not monitors:
-        try:
-            w = _user32.GetSystemMetrics(0) or 1920
-            h = _user32.GetSystemMetrics(1) or 1080
-            monitors.append({
-                "key": _monitor_key("primary"),
-                "iface": "primary",
-                "device": r"\\.\DISPLAY1",
-                "name": "Display",
-                "rect": (0, 0, w, h),
-                "hmon": None,
-                "primary": True,
-            })
-        except Exception:
-            return []
-    monitors.sort(key=lambda m: (0 if m["primary"] else 1, m["rect"][1], m["rect"][0]))
-    for i, m in enumerate(monitors):
-        m["index"] = i
-    return monitors
-
-def _assign_sbc_indices(monitors):
-    try:
-        infos = sbc.list_monitors_info()
-    except Exception:
-        infos = []
-    if not isinstance(infos, list):
-        infos = []
-    used = set()
-
-    def valid_info(pos, info):
-        if not isinstance(info, dict):
-            return None
-        return pos
-
-    for m in monitors:
-        m["sbc_method"] = None
-        iface = str(m.get("iface") or "")
-        device = str(m.get("device") or "")
-        haystack = iface + " " + device
-        serial_matches = []
-        for pos, info in enumerate(infos):
-            if valid_info(pos, info) is None:
-                continue
-            serial = str(info.get("serial") or "").strip()
-            uid = str(info.get("uid") or "").strip()
-            serial_ok = len(serial) >= 4 and serial in haystack
-            uid_ok = len(uid) >= 3 and ("UID" + uid) in haystack
-            if serial_ok or uid_ok:
-                serial_matches.append((pos, info))
-        candidates = {}
-        for pos, info in serial_matches:
-            candidates[pos] = info
-        if not candidates:
-            for pos, info in enumerate(infos):
-                if valid_info(pos, info) is None:
-                    continue
-                name = (info.get("name") or "").strip()
-                model = (info.get("model") or "").strip()
-                if not name:
-                    continue
-                name_ok = (name == m.get("name")
-                           or (model and (model in m.get("name", "")
-                                          or model.lower() in haystack.lower())))
-                if not name_ok:
-                    continue
-                candidates[pos] = info
-        if len(candidates) == 1:
-            index, info = next(iter(candidates.items()))
-            if index in used:
-                m["sbc_index"] = None
-                _tray_debug(f"sbc: duplicate index {index} for {m.get('name')!r}")
-            else:
-                m["sbc_index"] = index
-                used.add(index)
-                name = (info.get("name") or "").strip()
-                if name and name != "Generic PnP Monitor":
-                    m["name"] = name
-                m["sbc_method"] = str(info.get("method") or "")
-        elif len(candidates) > 1:
-            m["sbc_index"] = None
-            _tray_debug(f"sbc: ambiguous mapping for {m.get('name')} ({len(candidates)} candidates)")
-        elif len(monitors) == 1 and len(infos) == 1:
-            m["sbc_index"] = 0
-            used.add(0)
-        else:
-            m["sbc_index"] = None
-            _tray_debug(f"sbc: no reliable mapping for {m.get('name')!r} iface={iface!r}")
-
-def _sbc_index(m):
-    if not m:
-        return None
-    index = m.get("sbc_index")
-    return index if isinstance(index, int) and index >= 0 else None
-
 _cfg = load_config()
 _first_run = _cfg is None
 if _first_run:
@@ -748,8 +610,7 @@ if not (isinstance(_all, (list, tuple)) and len(_all) == 3):
     _all = DEFAULT_PRESET
 all_values = [_clamp(v, d) for v, d in zip(_all, DEFAULT_PRESET)]
 
-MONITORS = enumerate_monitors()
-_assign_sbc_indices(MONITORS)
+MONITORS = enumerate_monitor_dicts(logger=_tray_debug)
 MONITOR_BY_KEY = {m["key"]: m for m in MONITORS}
 
 _saved_monitors = _cfg.get("monitors")
@@ -1858,7 +1719,7 @@ def restore_original_brightness(timeout=5.0):
     if not vals:
         return True
     try:
-        live_keys = {m["key"] for m in enumerate_monitors()}
+        live_keys = {m.key for m in enumerate_monitors(logger=_tray_debug).monitors}
     except Exception:
         live_keys = set()
     if not live_keys:
@@ -1921,10 +1782,9 @@ def refresh_monitors():
     global MONITORS, MONITOR_BY_KEY, target, monitor_values, dim_values
     global current_brightness, current_night_light, current_contrast, current_dim
     global _brightness_force
-    new = enumerate_monitors()
+    new = enumerate_monitor_dicts(logger=_tray_debug)
     if not new:
         return
-    _assign_sbc_indices(new)
     with _monitor_lock:
         old = dict(monitor_values)
         old_dims = dict(dim_values)
