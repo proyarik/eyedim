@@ -100,6 +100,22 @@ class TestDimMap(unittest.TestCase):
         self.assertEqual(sorted(dims.values()), [0, 5])
         self.assertEqual(dict(dims.items()), {"a": 5, "b": 0})
 
+    def test_online_only_filters_offline(self):
+        state = self._state()
+        state.monitors["b"].online = False
+        state.monitors["b"].dim = 7
+        dims = DimMap(state, online_only=True)
+        self.assertIn("a", dims)
+        self.assertNotIn("b", dims)
+        self.assertEqual(list(dims), ["a"])
+        self.assertEqual(len(dims), 1)
+        self.assertEqual(dict(dims), {"a": 5})
+        self.assertEqual(dims.get("b", 0), 0)
+        with self.assertRaises(KeyError):
+            _ = dims["b"]
+        with self.assertRaises(KeyError):
+            dims["b"] = 9
+
 
 class TestOriginalAndLastAppliedMaps(unittest.TestCase):
     def _state(self):
@@ -166,9 +182,11 @@ class TestOriginalAndLastAppliedMaps(unittest.TestCase):
         self.assertEqual(OriginalMap(state2)["gone"], 12)
         self.assertEqual(LastAppliedMap(state2)["gone"], 13)
         # b was live before the restart but is missing from the enumeration
-        # now, so its values are kept as orphans too.
-        self.assertEqual(state2.orphan_originals.get("b"), 0)
-        self.assertEqual(state2.orphan_last_applied.get("b"), 0)
+        # now, so it is kept as an offline monitor with its saved values.
+        self.assertFalse(state2.monitors["b"].online)
+        self.assertEqual(state2.monitors["b"].original_brightness, 0)
+        self.assertEqual(state2.monitors["b"].last_applied_brightness, 0)
+        self.assertNotIn("b", state2.orphan_originals)
 
 
 class TestBootstrapBrightness(unittest.TestCase):
@@ -370,6 +388,29 @@ class TestFromConfig(unittest.TestCase):
             current_brightness={})
         self.assertIsNone(state.monitors["a"].sbc_index)
         self.assertIsNone(state.monitors["b"].sbc_index)
+
+    def test_saved_offline_monitor_is_loaded_with_values(self):
+        raw = {
+            "target": "b",
+            "all": [16, 0, 50],
+            "monitors": {
+                "a": {"name": "A", "values": [10, 20, 30]},
+                "b": {"name": "B", "values": [1, 2, 3]},
+            },
+            "dim_monitors": {"b": 7},
+            "original_brightness": {"b": 5},
+            "last_applied_brightness": {"b": 6},
+        }
+        state = AppState.from_config(
+            raw, [mon("a")], current_brightness={"a": 16})
+        b = state.monitors["b"]
+        self.assertFalse(b.online)
+        self.assertEqual(b.name, "B")
+        self.assertEqual(b.values, [1, 2, 3])
+        self.assertEqual(b.dim, 7)
+        self.assertEqual(b.original_brightness, 5)
+        self.assertEqual(b.last_applied_brightness, 6)
+        self.assertEqual(state.target, "all")
 
 
 class TestSelection(unittest.TestCase):

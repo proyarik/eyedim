@@ -632,8 +632,8 @@ state = AppState.from_config(
 # 2a-ii-1: monitor_values and all_values are aliases of the AppState lists.
 all_values = state.all_values
 monitor_values = {
-    key: m.values for key, m in state.monitors.items()}
-dim_values = DimMap(state)
+    key: m.values for key, m in state.monitors.items() if m.online}
+dim_values = DimMap(state, online_only=True)
 original_brightness = OriginalMap(state)
 last_applied_brightness = LastAppliedMap(state)
 preset_active = state.preset_active
@@ -1710,18 +1710,19 @@ def refresh_monitors():
     global MONITORS, MONITOR_BY_KEY, monitor_values, dim_values
     global original_brightness, _brightness_force, _state_revision
     enum = enumerate_monitor_snapshot(logger=_tray_debug)
-    if not enum.monitors:
+    if not enum.monitors and not enum.result.complete:
         return
     with _monitor_lock:
         refresh_input = RefreshInput(
             monitors={
                 key: MonitorView(
                     key=key,
-                    values=tuple(vals),
-                    dim=dim_values.get(key, 0),
+                    values=tuple(monitor.values),
+                    dim=monitor.dim,
                     original=original_brightness.get(key),
+                    online=monitor.online,
                 )
-                for key, vals in monitor_values.items()
+                for key, monitor in state.monitors.items()
             },
             target=state.target,
             all_values=tuple(all_values),
@@ -1743,8 +1744,12 @@ def refresh_monitors():
         complete=enum.result.complete)
     for warning in outcome.warnings:
         _tray_debug(warning)
+    for key in outcome.offline:
+        _tray_debug(f"refresh: monitor {key!r} is offline; keeping settings")
+    for key in outcome.returned:
+        _tray_debug(f"refresh: monitor {key!r} is back online")
     new = [m for m in enum.monitors if m["key"] in outcome.monitors]
-    if not new and outcome.monitors:
+    if not new and any(rm.online for rm in outcome.monitors.values()):
         _tray_debug(
             "refresh: no enumerated monitors matched current state; "
             "keeping current state")
@@ -1761,17 +1766,39 @@ def refresh_monitors():
             new_state_monitors = {}
             new_monitor_values = {}
             for key, rm in outcome.monitors.items():
-                meta = meta_by_key.get(key, {})
-                ms = MonitorState.from_entry(
-                    meta,
-                    values=rm.values,
-                    dim=rm.dim,
-                    original=rm.original,
-                    last_applied=last_applied_brightness.get(key),
-                    order=len(new_state_monitors),
-                )
+                if rm.online:
+                    meta = meta_by_key.get(key, {})
+                    ms = MonitorState.from_entry(
+                        meta,
+                        values=rm.values,
+                        dim=rm.dim,
+                        original=rm.original,
+                        last_applied=last_applied_brightness.get(key),
+                        order=len(new_state_monitors),
+                        online=True,
+                    )
+                    new_monitor_values[key] = ms.values
+                else:
+                    old = state.monitors.get(key)
+                    if old is None:
+                        ms = MonitorState.from_entry(
+                            {"key": key},
+                            values=rm.values,
+                            dim=rm.dim,
+                            original=rm.original,
+                            last_applied=old_last.get(key),
+                            order=len(new_state_monitors),
+                            online=False,
+                        )
+                    else:
+                        ms = old
+                        ms.values = list(rm.values)
+                        ms.dim = rm.dim
+                        ms.original_brightness = rm.original
+                        ms.last_applied_brightness = old_last.get(key)
+                        ms.online = False
+                        ms.order = len(new_state_monitors)
                 new_state_monitors[key] = ms
-                new_monitor_values[key] = ms.values
             state.monitors = new_state_monitors
             state.order = list(outcome.monitors)
             state.target = outcome.target
@@ -1781,7 +1808,7 @@ def refresh_monitors():
                 key: value for key, value in old_last.items()
                 if key not in new_state_monitors}
             monitor_values = new_monitor_values
-            dim_values = DimMap(state)
+            dim_values = DimMap(state, online_only=True)
             for key in list(desired_values):
                 if key not in monitor_values:
                     desired_values.pop(key, None)
@@ -2007,8 +2034,8 @@ def _write_target_value(pos, val):
     with _monitor_lock:
         if state.target == "all":
             all_values[pos] = val
-            for vals in monitor_values.values():
-                vals[pos] = val
+            for monitor in state.monitors.values():
+                monitor.values[pos] = val
         else:
             monitor_values[state.target][pos] = val
         _state_revision += 1
@@ -4008,8 +4035,8 @@ def _reset_dim():
     _commit_user_mode()
     with _monitor_lock:
         state.dim_all = 0
-        for k in dim_values:
-            dim_values[k] = 0
+        for monitor in state.monitors.values():
+            monitor.dim = 0
         _state_revision += 1
     _apply_dim_overlays()
     update_popup_labels_and_sliders()
@@ -4025,8 +4052,8 @@ def _write_target_dim(val):
     with _monitor_lock:
         if state.target == "all":
             state.dim_all = val
-            for k in list(dim_values):
-                dim_values[k] = val
+            for monitor in state.monitors.values():
+                monitor.dim = val
         elif state.target in dim_values:
             dim_values[state.target] = val
         _state_revision += 1

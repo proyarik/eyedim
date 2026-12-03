@@ -21,6 +21,7 @@ class MonitorView:
     values: tuple[int, int, int]
     dim: int
     original: int | None
+    online: bool = True
 
 
 @dataclass(frozen=True)
@@ -45,6 +46,7 @@ class RefreshedMonitor:
     values: tuple[int, int, int]
     dim: int
     original: int | None
+    online: bool = True
 
 
 @dataclass(frozen=True)
@@ -57,6 +59,8 @@ class RefreshOutcome:
     reloaded: tuple[str, ...]
     warnings: tuple[str, ...]
     changed: bool
+    offline: tuple[str, ...] = ()
+    returned: tuple[str, ...] = ()
 
 
 def _triple(values: Sequence[Any],
@@ -85,7 +89,8 @@ def _unchanged(state: RefreshInput,
     monitors = {
         key: RefreshedMonitor(
             key=key, values=view.values, dim=view.dim,
-            original=originals.get(key, view.original))
+            original=originals.get(key, view.original),
+            online=view.online)
         for key, view in state.monitors.items()
     }
     return RefreshOutcome(
@@ -97,6 +102,8 @@ def _unchanged(state: RefreshInput,
         reloaded=(),
         warnings=tuple(warnings),
         changed=False,
+        offline=tuple(key for key, view in state.monitors.items()
+                      if not view.online),
     )
 
 
@@ -112,6 +119,27 @@ def plan_refresh(state: RefreshInput,
     """
     new_monitors = list(new_monitors or [])
     if not new_monitors:
+        if complete and state.monitors:
+            offline = tuple(key for key, view in state.monitors.items()
+                            if view.online)
+            monitors = {
+                key: RefreshedMonitor(
+                    key=key, values=view.values, dim=view.dim,
+                    original=view.original, online=False)
+                for key, view in state.monitors.items()
+            }
+            target = "all"
+            return RefreshOutcome(
+                monitors=monitors,
+                originals=dict(state.original_map()),
+                target=target,
+                added=(),
+                removed=(),
+                reloaded=(),
+                warnings=(),
+                changed=bool(offline or state.target != "all"),
+                offline=offline,
+            )
         return _unchanged(state, ["refresh: empty monitor enumeration"])
     if not complete and state.monitors:
         return _unchanged(
@@ -125,6 +153,7 @@ def plan_refresh(state: RefreshInput,
     monitors: dict[str, RefreshedMonitor] = {}
     added: list[str] = []
     reloaded: list[str] = []
+    returned: list[str] = []
     seen: set[str] = set()
 
     for entry in new_monitors:
@@ -146,6 +175,8 @@ def plan_refresh(state: RefreshInput,
         dim = old.dim if old is not None else 0
         if old is None:
             added.append(key)
+        elif not old.online:
+            returned.append(key)
 
         stored = old_originals.get(key, None)
         need_read = key not in old_originals or stored is None
@@ -177,6 +208,7 @@ def plan_refresh(state: RefreshInput,
             values=tuple(values),
             dim=_clamp_int(dim, 0),
             original=original,
+            online=True,
         )
 
     if not monitors and state.monitors:
@@ -184,15 +216,32 @@ def plan_refresh(state: RefreshInput,
             "refresh: no valid monitors in enumeration; keeping current state")
         return _unchanged(state, warnings)
 
-    new_keys = set(monitors)
-    removed = tuple(key for key in state.monitors if key not in new_keys)
+    # Known monitors that disappeared from the enumeration stay in the model
+    # as offline; their values/dims/originals are preserved.
+    offline: list[str] = []
+    for key, view in state.monitors.items():
+        if key in seen:
+            continue
+        if view.online:
+            offline.append(key)
+        monitors[key] = RefreshedMonitor(
+            key=key,
+            values=view.values,
+            dim=view.dim,
+            original=old_originals.get(key, view.original),
+            online=False,
+        )
+
+    new_keys = {key for key, monitor in monitors.items() if monitor.online}
+    removed: tuple[str, ...] = ()
     target = state.target
     if target != "all" and target not in new_keys:
         target = "all"
         warnings.append(
             f"refresh: target {state.target!r} disappeared; selecting 'all'")
 
-    changed = bool(added or removed or reloaded or target != state.target)
+    changed = bool(added or offline or returned or reloaded
+                   or target != state.target)
     return RefreshOutcome(
         monitors=monitors,
         originals=originals,
@@ -202,4 +251,6 @@ def plan_refresh(state: RefreshInput,
         reloaded=tuple(reloaded),
         warnings=tuple(warnings),
         changed=changed,
+        offline=tuple(offline),
+        returned=tuple(returned),
     )

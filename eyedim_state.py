@@ -83,7 +83,7 @@ class MonitorState:
                    values: Sequence[int], dim: int = 0,
                    original: int | None = None,
                    last_applied: int | None = None,
-                   order: int = 0) -> "MonitorState":
+                   order: int = 0, online: bool = True) -> "MonitorState":
         entry = entry if isinstance(entry, Mapping) else {}
         raw_idx = entry.get("sbc_index")
         sbc_idx = (raw_idx
@@ -111,7 +111,7 @@ class MonitorState:
             dim=_clamp(dim, 0),
             original_brightness=original,
             last_applied_brightness=last_applied,
-            online=True,
+            online=online,
             order=order,
         )
 
@@ -307,8 +307,29 @@ class AppState:
                     current, saved_last.get(key)),
                 order=pos,
             )
+        # Monitors known from config but absent from this enumeration stay
+        # offline with their saved values/dims/original/last.
+        for key, record in saved_monitors.items():
+            if key in state.monitors or not isinstance(record, Mapping):
+                continue
+            raw_values = record.get("values")
+            values = (all_values if not isinstance(raw_values, (list, tuple))
+                      or len(raw_values) != 3
+                      else _triple(raw_values, DEFAULT_VALUES))
+            state.monitors[key] = MonitorState.from_entry(
+                {"key": key, "name": record.get("name", "")},
+                values=values,
+                dim=saved_dims.get(key, dim_all),
+                original=valid_original_brightness(saved_original(key, None)),
+                last_applied=valid_original_brightness(
+                    saved_last.get(key)),
+                order=len(state.order),
+                online=False,
+            )
+            state.order.append(key)
         target = raw.get("target")
-        state.target = target if target in state.monitors else "all"
+        state.target = (target if target in state.monitors
+                        and state.monitors[target].online else "all")
         if isinstance(saved_orig_raw, Mapping):
             for key, value in saved_orig_raw.items():
                 if key not in state.monitors:
@@ -358,26 +379,46 @@ class DimMap(MutableMapping[str, int]):
     """Mapping view of per-monitor dim values backed by AppState.
 
     Lets the application keep using ``dim_values[key]`` while MonitorState
-    stays the single source of truth.
+    stays the single source of truth. ``online_only`` filters iteration and
+    length to connected monitors.
     """
 
-    def __init__(self, state: AppState):
+    def __init__(self, state: AppState, online_only: bool = False):
         self._state = state
+        self._online_only = online_only
+
+    def _keys(self):
+        for key, monitor in self._state.monitors.items():
+            if not self._online_only or monitor.online:
+                yield key
+
+    def _monitor(self, key: str) -> MonitorState:
+        monitor = self._state.monitors[key]
+        if self._online_only and not monitor.online:
+            raise KeyError(key)
+        return monitor
 
     def __getitem__(self, key: str) -> int:
-        return self._state.monitors[key].dim
+        return self._monitor(key).dim
 
     def __setitem__(self, key: str, value: Any) -> None:
-        self._state.monitors[key].dim = _clamp(value, 0)
+        self._monitor(key).dim = _clamp(value, 0)
 
     def __delitem__(self, key: str) -> None:
+        self._monitor(key)
         del self._state.monitors[key]
 
     def __iter__(self):
-        return iter(self._state.monitors)
+        return self._keys()
+
+    def __contains__(self, key: object) -> bool:
+        monitor = self._state.monitors.get(key)
+        if monitor is None:
+            return False
+        return not self._online_only or monitor.online
 
     def __len__(self) -> int:
-        return len(self._state.monitors)
+        return sum(1 for _ in self._keys())
 
     def __repr__(self) -> str:
         return f"DimMap({dict(self)!r})"

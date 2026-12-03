@@ -13,9 +13,10 @@ from eyedim_refresh import (  # noqa: E402
 )
 
 
-def view(key, values=(80, 10, 50), dim=0, original=16):
+def view(key, values=(80, 10, 50), dim=0, original=16, online=True):
     return MonitorView(
-        key=key, values=tuple(values), dim=dim, original=original)
+        key=key, values=tuple(values), dim=dim, original=original,
+        online=online)
 
 
 def state(monitors, target="all", all_values=(80, 10, 50),
@@ -52,9 +53,9 @@ class TestRefreshNoChange(unittest.TestCase):
         self.assertEqual(out.monitors["a"].original, 15)
         self.assertEqual(out.monitors["b"].original, 0)
 
-    def test_empty_enumeration_is_noop(self):
+    def test_incomplete_empty_enumeration_is_noop(self):
         s = state({"a": view("a")})
-        out = plan_refresh(s, [], lambda idx: 0)
+        out = plan_refresh(s, [], lambda idx: 0, complete=False)
         self.assertFalse(out.changed)
         self.assertEqual(out.monitors["a"].values, (80, 10, 50))
         self.assertTrue(any("empty" in w for w in out.warnings))
@@ -125,16 +126,53 @@ class TestRefreshAddRemove(unittest.TestCase):
         self.assertEqual(reads, [])
         self.assertEqual(out.monitors["a"].original, 0)
 
-    def test_removed_monitor_is_dropped_but_original_kept(self):
+    def test_offline_monitor_is_kept_with_original(self):
         s = state({
             "a": view("a", original=11),
             "b": view("b", original=12),
         })
         out = plan_refresh(s, [monitor("a", 0)], lambda idx: 0)
-        self.assertEqual(out.removed, ("b",))
-        self.assertNotIn("b", out.monitors)
+        self.assertEqual(out.removed, ())
+        self.assertEqual(out.offline, ("b",))
+        self.assertFalse(out.monitors["b"].online)
+        self.assertEqual(out.monitors["b"].values, (80, 10, 50))
         self.assertEqual(out.originals["b"], 12)
         self.assertEqual(out.originals["a"], 11)
+        self.assertTrue(out.changed)
+
+    def test_offline_monitor_returns_online_with_saved_values(self):
+        s = state({
+            "a": view("a"),
+            "b": view("b", values=(1, 2, 3), dim=7, original=5,
+                      online=False),
+        })
+        out = plan_refresh(
+            s, [monitor("a", 0), monitor("b", 1)], lambda idx: 0)
+        b = out.monitors["b"]
+        self.assertTrue(b.online)
+        self.assertEqual(out.returned, ("b",))
+        self.assertEqual(b.values, (1, 2, 3))
+        self.assertEqual(b.dim, 7)
+        self.assertEqual(b.original, 5)
+        self.assertTrue(out.changed)
+
+    def test_stable_offline_monitor_does_not_keep_changing(self):
+        s = state({
+            "a": view("a"),
+            "b": view("b", online=False),
+        })
+        out = plan_refresh(s, [monitor("a", 0)], lambda idx: 0)
+        self.assertEqual(out.offline, ())
+        self.assertFalse(out.monitors["b"].online)
+        self.assertFalse(out.changed)
+
+    def test_complete_empty_enumeration_marks_all_offline(self):
+        s = state({"a": view("a"), "b": view("b")}, target="b")
+        out = plan_refresh(s, [], lambda idx: 0, complete=True)
+        self.assertEqual(out.offline, ("a", "b"))
+        self.assertEqual(out.target, "all")
+        self.assertTrue(out.monitors["a"].online is False)
+        self.assertTrue(out.monitors["b"].online is False)
         self.assertTrue(out.changed)
 
     def test_target_resets_when_selected_monitor_disappears(self):

@@ -1,11 +1,12 @@
 # Переход к `MonitorState`, модульная архитектура и тесты `enumerate/refresh`
 
-Статус: **этапы 0–2e реализованы** (2026-12-04): добавлены
+Статус: **этапы 0–2f реализованы** (2026-12-04): добавлены
 `eyedim_monitors.py`, `eyedim_refresh.py`, `eyedim_state.py`;
 startup/runtime state принадлежит `AppState`, `current_*`/`target`-глобалы удалены,
-UI читает `state.selection()`/`state.target`. Добавлены `tests/fakes.py`,
+UI читает `state.selection()`/`state.target`; отключённые мониторы сохраняются
+как `online=False` с values/dim/original/last. Добавлены `tests/fakes.py`,
 `tests/test_monitors.py`, `tests/test_refresh.py`, `tests/test_state.py`;
-всего 124 теста. Этапы 2f–5 ниже остаются планом.
+всего 129 тестов. Этапы 3–5 ниже остаются планом.
 Основание: замечания 3.1–3.2 из `test/Eyedim_замечания_chatgpt_2.txt` и текущая практика
 поддержки `eyedim.pyw` (5 200 строк, один файл; на момент начала было 27 unit-тестов
 только для чистых функций).
@@ -626,7 +627,7 @@ Definition of done для каждого этапа:
    python -m py_compile eyedim.pyw eyedim_core.py eyedim_monitors.py eyedim_refresh.py
    python -m unittest discover -s tests -p "test_*.py" -v
    ```
-   Всего на момент этапа 1 — 86 тестов (с этапами 2a-ii/2e/state-save — 124).
+   Всего на момент этапа 1 — 86 тестов (с этапами 2a-ii/2e/2f — 129).
 6. Live-проба: копия приложения с таймером `refresh_monitors()` на двух мониторах —
    refresh завершился без исключений, `original_brightness` перечитан (16/16),
    приложение корректно вышло.
@@ -662,11 +663,15 @@ Definition of done для каждого этапа:
 с поддержкой orphan-ключей. 2e: `current_brightness/night_light/contrast/dim` и
 `target`-глобалы удалены; UI/трей/слайдеры читают `state.selection()` и `state.target`. `save_config` сериализует состояние через
 `AppState.to_config` (включая orphans и `preset_active`), UI-настройки передаются
-отдельным preferences-словарём. Runtime-мутации всех полей идут через state.
+отдельным preferences-словарём. 2f: отключённые мониторы остаются в
+`state.monitors` с `online=False`; `monitor_values`/`DimMap(online_only=True)`
+содержат только подключённые; `plan_refresh` возвращает `offline`/`returned`,
+values/dim/original/last сохраняются и переживают save/restart. Runtime-мутации
+всех полей идут через state.
 
 Проверка: 20 000 случайных конфигов/мониторов/current brightness (включая
 невалидные компоненты `values`) — проекция `AppState` совпала со старой
 реализацией по all/monitors/target/dims/original/last/show_contrast.
 Защитное отличие: `monitors`-записи без `Mapping`/`key` пропускаются, в живом
-приложении такие записи недостижимы. `tests/test_state.py` — 38 тестов.
-Всего 124 теста.
+приложении такие записи недостижимы. `tests/test_state.py` — 40 тестов,
+`tests/test_refresh.py` — 27. Всего 129 тестов.
