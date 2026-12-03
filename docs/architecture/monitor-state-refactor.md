@@ -675,6 +675,7 @@ values/dim/original/last сохраняются и переживают save/res
 и применяет ramp’ы; Win32-адаптер остаётся в app, hardware-логика тестируется
 фейком. 2b: `desired_values` удалён; brightness worker строит snapshot из
 `state.monitors` (только online), `last_applied` пишется в `MonitorState`.
+2c: gamma request/worker/apply_direct снимают online `state.monitors` под lock.
 
 Проверка: 20 000 случайных конфигов/мониторов/current brightness (включая
 невалидные компоненты `values`) — проекция `AppState` совпала со старой
