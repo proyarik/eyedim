@@ -1,10 +1,11 @@
 # Переход к `MonitorState`, модульная архитектура и тесты `enumerate/refresh`
 
-Статус: **этапы 0–1 реализованы; этап 2 начат** (2026-12-04): добавлены
-`eyedim_monitors.py`, `eyedim_refresh.py`, `eyedim_state.py` (модель + config,
-пока не подключена к app); добавлены `tests/fakes.py`, `tests/test_monitors.py`,
-`tests/test_refresh.py`, `tests/test_state.py`; всего 110 тестов.
-Этапы 2a–5 ниже остаются планом.
+Статус: **этапы 0–1 реализованы; этап 2a-i начат** (2026-12-04): добавлены
+`eyedim_monitors.py`, `eyedim_refresh.py`, `eyedim_state.py`; startup-парсинг
+`config.json` переведён на `AppState.from_config`, но runtime-состояние пока
+остаётся в глобальных переменных. Добавлены `tests/fakes.py`, `tests/test_monitors.py`,
+`tests/test_refresh.py`, `tests/test_state.py`; всего 113 тестов.
+Этапы 2a-ii–5 ниже остаются планом.
 Основание: замечания 3.1–3.2 из `test/Eyedim_замечания_chatgpt_2.txt` и текущая практика
 поддержки `eyedim.pyw` (5 200 строк, один файл; на момент начала было 27 unit-тестов
 только для чистых функций).
@@ -235,7 +236,9 @@ PyInstaller-команду и путь `eyedim.pyw`. Пакет `eyedim/` — в
 
 Правила парсинга:
 
-1. Значения clamp 0–100; битые записи → `DEFAULT_PRESET`.
+1. Значения clamp 0–100. Для `all`/`user` битые записи → `DEFAULT_PRESET`;
+   для `monitors[key].values`: отсутствующие/короткие → `all_values`,
+   битый компонент length-3 → соответствующий `DEFAULT_PRESET`-компонент.
 2. `target` вне известных ключей → `"all"`.
 3. `original_brightness`: 0 допустим; `None` — «неизвестно».
 4. `monitors`/`dim_monitors` содержат и offline-записи (после этапа 2); при старте
@@ -623,7 +626,7 @@ Definition of done для каждого этапа:
    python -m py_compile eyedim.pyw eyedim_core.py eyedim_monitors.py eyedim_refresh.py
    python -m unittest discover -s tests -p "test_*.py" -v
    ```
-   Всего на момент этапа 1 — 86 тестов (с фундаментом этапа 2 — 110).
+   Всего на момент этапа 1 — 86 тестов (с этапом 2a-i — 113).
 6. Live-проба: копия приложения с таймером `refresh_monitors()` на двух мониторах —
    refresh завершился без исключений, `original_brightness` перечитан (16/16),
    приложение корректно вышло.
@@ -631,7 +634,7 @@ Definition of done для каждого этапа:
    refresh обнаружил смену `_state_revision`, не применил старый outcome, значения 77
    сохранились, в логе `state changed while reading monitors; retrying later`.
 
-## 14. Этап 2: фундамент `AppState` (реализован, ещё не подключён)
+## 14. Этап 2: `AppState` (2a-i реализован, runtime ещё на глобалах)
 
 `eyedim_state.py`:
 
@@ -648,6 +651,15 @@ Definition of done для каждого этапа:
 - `selection`, `target_values`, `target_dim`, `values_are_mixed`, `dim_is_mixed`,
   `preset_active` (offline-мониторы исключены из выбора).
 
-`tests/test_state.py` — 24 теста (bootstrap, from/to config, roundtrip, legacy list,
-offline selection, duplicates). Модуль пока не импортируется из `eyedim.pyw`;
-подключение — подэтапы 2a–2f. Всего 110 тестов.
+2a-i: `eyedim.pyw` на startup вызывает `AppState.from_config`, проецирует результат
+в существующие глобалы (`monitor_values`, `dim_values`, `target`, `all_values`,
+`dim_all`, `original_brightness`, `last_applied_brightness`, `show_contrast`) и
+удаляет временные `_startup_state`/`_raw_now`/`_raw_brightness_for`. Runtime-мутации пока идут через
+глобалы; это следующий подэтап 2a-ii. Старый ручной парсинг удалён.
+
+Проверка: 20 000 случайных конфигов/мониторов/current brightness (включая
+невалидные компоненты `values`) — проекция `AppState` совпала со старой
+реализацией по all/monitors/target/dims/original/last/show_contrast.
+Защитное отличие: `monitors`-записи без `Mapping`/`key` пропускаются, в живом
+приложении такие записи недостижимы. `tests/test_state.py` — 27 тестов.
+Всего 113 тестов.

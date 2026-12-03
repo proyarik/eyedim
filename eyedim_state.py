@@ -180,7 +180,7 @@ class AppState:
         def saved_original(key: str, idx: int | None) -> int | None:
             if isinstance(saved_orig_raw, Mapping):
                 return saved_orig_raw.get(key)
-            if (isinstance(saved_orig_raw, (list, tuple))
+            if (isinstance(saved_orig_raw, list)
                     and idx is not None and idx < len(saved_orig_raw)):
                 return saved_orig_raw[idx]
             return None
@@ -199,7 +199,10 @@ class AppState:
             record = saved_monitors.get(key)
             values = all_values
             if isinstance(record, Mapping):
-                values = _triple(record.get("values"), all_values)
+                raw_values = record.get("values")
+                if (isinstance(raw_values, (list, tuple))
+                        and len(raw_values) == 3):
+                    values = _triple(raw_values, DEFAULT_VALUES)
             raw_sbc_index = entry.get("sbc_index")
             sbc_idx = (raw_sbc_index
                        if isinstance(raw_sbc_index, int)

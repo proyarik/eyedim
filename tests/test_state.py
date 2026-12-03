@@ -142,12 +142,36 @@ class TestFromConfig(unittest.TestCase):
         self.assertEqual(state.all_values, [80, 10, 50])
 
     def test_values_are_clamped(self):
+        # all_different from DEFAULT on purpose: invalid components of a
+        # length-3 monitor value must fall back to DEFAULT_PRESET, not all.
         state = AppState.from_config(
-            {"all": [150, -5, 50],
-             "monitors": {"a": {"values": [200, -1, "x"]}}},
+            {"all": [70, 20, 60],
+             "monitors": {"a": {"values": [None, 20, 60]}}},
             [mon("a")], current_brightness={})
+        self.assertEqual(state.all_values, [70, 20, 60])
+        self.assertEqual(state.monitors["a"].values, [80, 20, 60])
+
+        state = AppState.from_config(
+            {"all": [70, 20, 60],
+             "monitors": {"a": {"values": [-5, "x", 200]}}},
+            [mon("a")], current_brightness={})
+        self.assertEqual(state.monitors["a"].values, [0, 10, 100])
+
+    def test_missing_or_short_values_use_all_values(self):
+        state = AppState.from_config(
+            {"all": [70, 20, 60],
+             "monitors": {"a": {"values": [1, 2]}}},
+            [mon("a")], current_brightness={})
+        self.assertEqual(state.monitors["a"].values, [70, 20, 60])
+        state = AppState.from_config(
+            {"all": [70, 20, 60], "monitors": {"a": {"name": "A"}}},
+            [mon("a")], current_brightness={})
+        self.assertEqual(state.monitors["a"].values, [70, 20, 60])
+
+    def test_all_values_are_clamped(self):
+        state = AppState.from_config(
+            {"all": [150, -5, 50]}, [mon("a")], current_brightness={})
         self.assertEqual(state.all_values, [100, 0, 50])
-        self.assertEqual(state.monitors["a"].values, [100, 0, 50])
 
     def test_invalid_target_falls_back_to_all(self):
         state = AppState.from_config(
@@ -177,6 +201,15 @@ class TestFromConfig(unittest.TestCase):
             current_brightness={"a": None, "b": None})
         self.assertEqual(state.monitors["a"].original_brightness, 80)
         self.assertEqual(state.monitors["b"].original_brightness, 90)
+
+    def test_tuple_originals_are_ignored_like_old_list_only(self):
+        raw = {
+            "clean_exit": False,
+            "original_brightness": (0, 20, 80),
+        }
+        state = AppState.from_config(
+            raw, [mon("a", sbc_index=0)], current_brightness={"a": None})
+        self.assertIsNone(state.monitors["a"].original_brightness)
 
     def test_none_raw_and_non_mapping_entries(self):
         state = AppState.from_config(

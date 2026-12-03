@@ -99,13 +99,11 @@ from collections import OrderedDict
 
 from eyedim_core import (
     build_gamma_ramp,
-    clamp_percent as _clamp,
     dim_alpha as _dim_alpha,
     gamma_pairs_for_monitors,
     gamma_state_value as _gamma_state_value,
     monitor_gamma_pair,
     plan_brightness_restore,
-    valid_original_brightness as _valid_original_brightness,
 )
 from eyedim_monitors import (
     enumerate_monitor_dicts,
@@ -114,6 +112,7 @@ from eyedim_monitors import (
     sbc_index as _sbc_index,
 )
 from eyedim_refresh import MonitorView, RefreshInput, plan_refresh
+from eyedim_state import AppState
 
 # --- SYSTEM CONSTANTS ---
 DWMWA_WINDOW_CORNER_PREFERENCE = 33
@@ -606,42 +605,41 @@ _apply_theme(THEME)
 accent_color = _normalize_hex_color(_cfg.get("accent_color"), DEFAULT_ACCENT)
 color_history = _sanitize_history(_cfg.get("color_history"), accent_color)
 
-_all = _cfg.get("all")
-if not (isinstance(_all, (list, tuple)) and len(_all) == 3):
-    _all = _cfg.get("user")
-if not (isinstance(_all, (list, tuple)) and len(_all) == 3):
-    _all = DEFAULT_PRESET
-all_values = [_clamp(v, d) for v, d in zip(_all, DEFAULT_PRESET)]
-
 MONITORS = enumerate_monitor_dicts(logger=_tray_debug)
 MONITOR_BY_KEY = {m["key"]: m for m in MONITORS}
 
-_saved_monitors = _cfg.get("monitors")
-if not isinstance(_saved_monitors, dict):
-    _saved_monitors = {}
-monitor_values = {}
-for _m in MONITORS:
-    _rec = _saved_monitors.get(_m["key"])
-    _vals = _rec.get("values") if isinstance(_rec, dict) else None
-    if not (isinstance(_vals, (list, tuple)) and len(_vals) == 3):
-        _vals = all_values
-    monitor_values[_m["key"]] = [_clamp(v, d) for v, d in zip(_vals, DEFAULT_PRESET)]
+try:
+    _raw_now = read_all_brightness()
+except Exception:
+    _raw_now = []
 
-target = _cfg.get("target")
-if target not in monitor_values:
-    target = "all"
+def _raw_brightness_for(m):
+    idx = _sbc_index(m)
+    return _raw_now[idx] if idx is not None and idx < len(_raw_now) else None
 
-dim_all = _clamp(_cfg.get("dim_all", 0), 0)
-_dim_saved = _cfg.get("dim_monitors")
-if not isinstance(_dim_saved, dict):
-    _dim_saved = {}
-dim_values = {}
-for _m in MONITORS:
-    dim_values[_m["key"]] = _clamp(_dim_saved.get(_m["key"], dim_all), 0)
-
-preset_active = False
+_startup_state = AppState.from_config(
+    _cfg,
+    MONITORS,
+    current_brightness={m["key"]: _raw_brightness_for(m) for m in MONITORS},
+    first_run=_first_run,
+)
+all_values = list(_startup_state.all_values)
+monitor_values = {
+    key: list(m.values) for key, m in _startup_state.monitors.items()}
+dim_values = {key: m.dim for key, m in _startup_state.monitors.items()}
+target = _startup_state.target
+dim_all = _startup_state.dim_all
+original_brightness = {
+    key: m.original_brightness for key, m in _startup_state.monitors.items()}
+last_applied_brightness = {
+    key: m.last_applied_brightness
+    for key, m in _startup_state.monitors.items()}
+show_contrast = _startup_state.show_contrast
+preset_active = _startup_state.preset_active
 preset_snapshot = None
-show_contrast = bool(_cfg.get("show_contrast", False))
+# The app still owns runtime state in module globals; the startup AppState
+# is only the parsing/validation boundary for now (stage 2a-i).
+del _startup_state, _raw_now, _raw_brightness_for
 
 def target_values():
     if target == "all":
@@ -673,46 +671,6 @@ def popup_height():
 
 current_brightness, current_night_light, current_contrast = target_values()
 current_dim = target_dim()
-
-_orig = _cfg.get("original_brightness")
-_saved_last_applied = _cfg.get("last_applied_brightness")
-if not isinstance(_saved_last_applied, dict):
-    _saved_last_applied = {}
-_clean_start = bool(_cfg.get("clean_exit", True))
-try:
-    _raw_now = read_all_brightness()
-except Exception:
-    _raw_now = []
-
-def _raw_brightness_for(m):
-    idx = _sbc_index(m)
-    return _raw_now[idx] if idx is not None and idx < len(_raw_now) else None
-
-original_brightness = {}
-last_applied_brightness = {}
-for _m in MONITORS:
-    _key = _m["key"]
-    _cur = _raw_brightness_for(_m)
-    if isinstance(_orig, dict):
-        _saved_orig = _orig.get(_key)
-    elif isinstance(_orig, list):
-        _idx = _sbc_index(_m)
-        _saved_orig = _orig[_idx] if _idx is not None and _idx < len(_orig) else None
-    else:
-        _saved_orig = None
-    if _first_run or _clean_start:
-        _orig_val = _cur
-    else:
-        _last = _saved_last_applied.get(_key)
-        if _cur is None:
-            _orig_val = _saved_orig
-        elif _last is not None and _cur == _last:
-            _orig_val = _saved_orig
-        else:
-            _orig_val = _cur
-    original_brightness[_key] = _valid_original_brightness(_orig_val)
-    last_applied_brightness[_key] = (
-        _cur if isinstance(_cur, int) else _valid_original_brightness(_saved_last_applied.get(_key)))
 
 _reapply_timer = None
 _watcher_hwnd = None
