@@ -233,7 +233,7 @@ try:
 except Exception:
     pass
 
-APP_VERSION = "v2.3.14"
+APP_VERSION = "v2.3.15"
 DONATE_URL = "https://your-donation-link.com"
 PROJECT_URL = "https://proyarik.github.io/eyedim/"
 
@@ -2665,6 +2665,7 @@ def _mouse_watch_check():
     global _mouse_watch_job, _mouse_watch_armed, _mouse_was_down
     _mouse_watch_job = None
     if popup_window is None:
+        _destroy_orphan_popups()
         return
     try:
         import ctypes.wintypes as wt
@@ -2766,11 +2767,33 @@ def close_popup():
     night_label_ref = None
     contrast_label_ref = None
     if popup_window:
+        win = popup_window
+        # Hide before destroying: destroying a visible topmost window while
+        # another app is being activated can leave a stale/partial window.
         try:
-            popup_window.destroy()
+            win.withdraw()
+            win.update_idletasks()
         except Exception:
             pass
+        destroyed = False
+        for _attempt in range(2):
+            try:
+                win.destroy()
+                destroyed = True
+                break
+            except Exception as exc:
+                _tray_debug(f"close_popup destroy failed: {exc!r}")
+                try:
+                    win.withdraw()
+                except Exception:
+                    pass
+        if not destroyed:
+            try:
+                win.tk.call("destroy", win._w)
+            except Exception:
+                pass
         popup_window = None
+    _destroy_orphan_popups()
 
 def close_about():
     global about_window
