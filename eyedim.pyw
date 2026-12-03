@@ -64,7 +64,7 @@ try:
     def _logged_shell_notify_icon(code, data):
         global _tray_icon_added
         result = _pystray_sni(code, data)
-        err = ctypes.windll.kernel32.GetLastError()
+        err = ctypes.get_last_error()
         if code == 0:
             _tray_icon_added = bool(result)
         _tray_debug(f"Shell_NotifyIcon code={code} result={result} error={err}")
@@ -98,12 +98,12 @@ import hashlib
 import time
 import functools
 from array import array
+from collections import OrderedDict
 
 # --- SYSTEM CONSTANTS ---
 DWMWA_WINDOW_CORNER_PREFERENCE = 33
 DWMWA_USE_IMMERSIVE_DARK_MODE = 20
 DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
-
 # --- DPI / CLEARTYPE (process level, must run before Tk) ---
 def _enable_process_dpi_awareness():
     try:
@@ -118,43 +118,70 @@ def _enable_process_dpi_awareness():
 
 _enable_process_dpi_awareness()
 
+# --- PRIVATE WINAPI INSTANCES (do not share prototypes with pywin32/sbc) ---
+def _load_windll(name):
+    try:
+        return ctypes.WinDLL(name, use_last_error=True)
+    except Exception:
+        try:
+            return ctypes.windll.LoadLibrary(name)
+        except Exception:
+            return None
+
+_user32 = _load_windll("user32")
+_gdi32 = _load_windll("gdi32")
+_kernel32 = _load_windll("kernel32")
+_shell32 = _load_windll("shell32")
+_dxva2 = _load_windll("dxva2")
+
 # --- WINAPI PROTOTYPES (64-bit safe) ---
 _winapi_error = None
+_GetWindowLong = None
+_SetWindowLong = None
 
 def _init_winapi():
-    global _winapi_error
+    global _winapi_error, _GetWindowLong, _SetWindowLong
     try:
-        user32 = ctypes.windll.user32
-        gdi32 = ctypes.windll.gdi32
+        is_64bit = sys.maxsize > 2 ** 32
+        _GetWindowLong = (_user32.GetWindowLongPtrW if is_64bit
+                          else _user32.GetWindowLongW)
+        _SetWindowLong = (_user32.SetWindowLongPtrW if is_64bit
+                          else _user32.SetWindowLongW)
 
-        user32.GetDC.argtypes = [wintypes.HWND]
-        user32.GetDC.restype = wintypes.HDC
-        user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
-        user32.ReleaseDC.restype = ctypes.c_int
-        user32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
-        user32.GetCursorPos.restype = wintypes.BOOL
+        _user32.GetDC.argtypes = [wintypes.HWND]
+        _user32.GetDC.restype = wintypes.HDC
+        _user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+        _user32.ReleaseDC.restype = ctypes.c_int
+        _user32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+        _user32.GetCursorPos.restype = wintypes.BOOL
 
-        gdi32.GetPixel.argtypes = [wintypes.HDC, ctypes.c_int, ctypes.c_int]
-        gdi32.GetPixel.restype = wintypes.DWORD
-        gdi32.SetDeviceGammaRamp.argtypes = [
+        _gdi32.GetPixel.argtypes = [wintypes.HDC, ctypes.c_int, ctypes.c_int]
+        _gdi32.GetPixel.restype = wintypes.DWORD
+        _gdi32.SetDeviceGammaRamp.argtypes = [
             wintypes.HDC, ctypes.POINTER(ctypes.c_ushort)]
-        gdi32.SetDeviceGammaRamp.restype = wintypes.BOOL
+        _gdi32.SetDeviceGammaRamp.restype = wintypes.BOOL
 
-        user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
-        user32.GetWindowLongW.restype = ctypes.c_long
-        user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
-        user32.SetWindowLongW.restype = ctypes.c_long
-        user32.SetWindowPos.argtypes = [
+        _GetWindowLong.argtypes = [wintypes.HWND, ctypes.c_int]
+        _GetWindowLong.restype = ctypes.c_ssize_t
+        _SetWindowLong.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+        _SetWindowLong.restype = ctypes.c_ssize_t
+        _user32.SetWindowPos.argtypes = [
             wintypes.HWND, wintypes.HWND,
             ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
             wintypes.UINT]
-        user32.SetWindowPos.restype = wintypes.BOOL
+        _user32.SetWindowPos.restype = wintypes.BOOL
 
-        user32.SetTimer.argtypes = [
+        _user32.SetTimer.argtypes = [
             wintypes.HWND, ctypes.c_size_t, wintypes.UINT, ctypes.c_void_p]
-        user32.SetTimer.restype = ctypes.c_size_t
-        user32.KillTimer.argtypes = [wintypes.HWND, ctypes.c_size_t]
-        user32.KillTimer.restype = wintypes.BOOL
+        _user32.SetTimer.restype = ctypes.c_size_t
+        _user32.KillTimer.argtypes = [wintypes.HWND, ctypes.c_size_t]
+        _user32.KillTimer.restype = wintypes.BOOL
+        _user32.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+        _user32.MonitorFromPoint.restype = wintypes.HMONITOR
+        _user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.c_void_p]
+        _user32.GetMonitorInfoW.restype = wintypes.BOOL
+        _user32.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
+        _user32.UnregisterHotKey.restype = wintypes.BOOL
     except Exception as exc:
         _winapi_error = exc
         try:
@@ -163,16 +190,42 @@ def _init_winapi():
             pass
 
 _init_winapi()
+HWND_TOPMOST = wintypes.HWND(-1)
+HWND_TOP = wintypes.HWND(0)
+
+class _MONITORINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.DWORD),
+                ("rcMonitor", wintypes.RECT),
+                ("rcWork", wintypes.RECT),
+                ("dwFlags", wintypes.DWORD)]
+
+def _active_monitor_work_area():
+    try:
+        pt = wintypes.POINT()
+        _user32.GetCursorPos(ctypes.byref(pt))
+        hmon = _user32.MonitorFromPoint(pt, 2)  # MONITOR_DEFAULTTONEAREST
+        mi = _MONITORINFO(cbSize=ctypes.sizeof(_MONITORINFO))
+        if hmon and _user32.GetMonitorInfoW(
+                hmon, ctypes.byref(mi)):
+            r = mi.rcWork
+            return (int(r.left), int(r.top), int(r.right), int(r.bottom))
+    except Exception:
+        pass
+    try:
+        return (0, 0, int(root_window.winfo_screenwidth()),
+                int(root_window.winfo_screenheight()))
+    except Exception:
+        return (0, 0, 1920, 1080)
 
 try:
-    ctypes.windll.user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
-    ctypes.windll.user32.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
-    ctypes.windll.user32.SetThreadDpiAwarenessContext(
+    _user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+    _user32.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+    _user32.SetThreadDpiAwarenessContext(
         ctypes.c_void_p(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
 except Exception:
     pass
 
-APP_VERSION = "v2.3.8"
+APP_VERSION = "v2.3.9"
 DONATE_URL = "https://your-donation-link.com"
 PROJECT_URL = "https://proyarik.github.io/eyedim/"
 
@@ -303,7 +356,6 @@ def _apply_tk_theme_options():
         pass
 
 DEFAULT_ACCENT = "#d98a12"
-ACCENT = DEFAULT_ACCENT
 SUN_COLOR = "#f2a93b"
 MOON_COLOR = THEMES["light"]["moon"]
 POPUP_W, POPUP_H = 316, 138
@@ -327,6 +379,13 @@ TRANSLATIONS = {
         "menu_reset_dim": "Reset dimming",
         "menu_exit": "Exit",
         "dim": "Dim",
+        "target_all": "All displays",
+        "target_all_sub": "same settings for all",
+        "target_mon": "Display {}",
+        "pos_left": "left",
+        "pos_right": "right",
+        "pos_top": "top",
+        "pos_bottom": "bottom",
         "mode_user": "Mode: User",
         "mode_default": "Mode: Default",
         "window_title": "Eyedim - Display Settings",
@@ -352,6 +411,13 @@ TRANSLATIONS = {
                          "Grid", "Fine grid", "Very fine grid", "Test card"]
     },
     "ru": {
+        "target_all": "\u0412\u0441\u0435 \u043c\u043e\u043d\u0438\u0442\u043e\u0440\u044b",
+        "target_all_sub": "\u043e\u0434\u043d\u0438 \u043d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438 \u0434\u043b\u044f \u0432\u0441\u0435\u0445",
+        "target_mon": "\u041c\u043e\u043d\u0438\u0442\u043e\u0440 {}",
+        "pos_left": "\u0441\u043b\u0435\u0432\u0430",
+        "pos_right": "\u0441\u043f\u0440\u0430\u0432\u0430",
+        "pos_top": "\u0441\u0432\u0435\u0440\u0445\u0443",
+        "pos_bottom": "\u0441\u043d\u0438\u0437\u0443",
         "menu_settings": "Открыть настройки",
         "menu_about": "О программе Eyedim",
         "menu_panel_test": "Проверка матрицы",
@@ -387,7 +453,6 @@ TRANSLATIONS = {
                          "Сетка", "Мелкая сетка", "Очень мелкая сетка", "Настроечная таблица"]
     }
 }
-
 def t(key):
     return TRANSLATIONS[LANG].get(key, key)
 
@@ -491,7 +556,7 @@ def load_config():
 
 def detect_system_language():
     try:
-        lang_id = ctypes.windll.kernel32.GetUserDefaultUILanguage()
+        lang_id = _kernel32.GetUserDefaultUILanguage()
         return "ru" if (lang_id & 0x3FF) == 0x19 else "en"
     except Exception:
         return "en"
@@ -549,8 +614,8 @@ def enumerate_monitors():
         monitors = []
     if not monitors:
         try:
-            w = ctypes.windll.user32.GetSystemMetrics(0) or 1920
-            h = ctypes.windll.user32.GetSystemMetrics(1) or 1080
+            w = _user32.GetSystemMetrics(0) or 1920
+            h = _user32.GetSystemMetrics(1) or 1080
             monitors.append({
                 "key": _monitor_key("primary"),
                 "iface": "primary",
@@ -582,6 +647,7 @@ def _assign_sbc_indices(monitors):
         return pos
 
     for m in monitors:
+        m["sbc_method"] = None
         iface = str(m.get("iface") or "")
         device = str(m.get("device") or "")
         haystack = iface + " " + device
@@ -623,6 +689,7 @@ def _assign_sbc_indices(monitors):
                 name = (info.get("name") or "").strip()
                 if name and name != "Generic PnP Monitor":
                     m["name"] = name
+                m["sbc_method"] = str(info.get("method") or "")
         elif len(candidates) > 1:
             m["sbc_index"] = None
             _tray_debug(f"sbc: ambiguous mapping for {m.get('name')} ({len(candidates)} candidates)")
@@ -650,7 +717,6 @@ if "--dark" in sys.argv:
     THEME = "dark"
 _apply_theme(THEME)
 accent_color = _normalize_hex_color(_cfg.get("accent_color"), DEFAULT_ACCENT)
-ACCENT = accent_color
 color_history = _sanitize_history(_cfg.get("color_history"), accent_color)
 
 _all = _cfg.get("all")
@@ -723,26 +789,44 @@ current_brightness, current_night_light, current_contrast = target_values()
 current_dim = target_dim()
 
 _orig = _cfg.get("original_brightness")
-_need_orig = _first_run or _cfg.get("clean_exit", True) or not _orig
+_saved_last_applied = _cfg.get("last_applied_brightness")
+if not isinstance(_saved_last_applied, dict):
+    _saved_last_applied = {}
+_clean_start = bool(_cfg.get("clean_exit", True))
+try:
+    _raw_now = read_all_brightness()
+except Exception:
+    _raw_now = []
+
+def _raw_brightness_for(m):
+    idx = _sbc_index(m)
+    return _raw_now[idx] if idx is not None and idx < len(_raw_now) else None
+
 original_brightness = {}
-if not _need_orig and isinstance(_orig, dict):
-    for _m in MONITORS:
-        val = _orig.get(_m["key"])
-        try:
-            original_brightness[_m["key"]] = _valid_original_brightness(val)
-        except Exception:
-            original_brightness[_m["key"]] = None
-elif not _need_orig and isinstance(_orig, list):
-    for _m in MONITORS:
-        idx = _sbc_index(_m)
-        val = _orig[idx] if idx is not None and idx < len(_orig) else None
-        original_brightness[_m["key"]] = _valid_original_brightness(val)
-else:
-    _raw = read_all_brightness()
-    for _m in MONITORS:
-        idx = _sbc_index(_m)
-        original_brightness[_m["key"]] = _valid_original_brightness(
-            _raw[idx] if idx is not None and idx < len(_raw) else None)
+last_applied_brightness = {}
+for _m in MONITORS:
+    _key = _m["key"]
+    _cur = _raw_brightness_for(_m)
+    if isinstance(_orig, dict):
+        _saved_orig = _orig.get(_key)
+    elif isinstance(_orig, list):
+        _idx = _sbc_index(_m)
+        _saved_orig = _orig[_idx] if _idx is not None and _idx < len(_orig) else None
+    else:
+        _saved_orig = None
+    if _first_run or _clean_start:
+        _orig_val = _cur
+    else:
+        _last = _saved_last_applied.get(_key)
+        if _cur is None:
+            _orig_val = _saved_orig
+        elif _last is not None and _cur == _last:
+            _orig_val = _saved_orig
+        else:
+            _orig_val = _cur
+    original_brightness[_key] = _valid_original_brightness(_orig_val)
+    last_applied_brightness[_key] = (
+        _cur if isinstance(_cur, int) else _valid_original_brightness(_saved_last_applied.get(_key)))
 
 _reapply_timer = None
 mode_btn_redraw_ref = None
@@ -758,6 +842,7 @@ def save_config(clean_exit=False):
         monitor_by_key_snapshot = dict(MONITOR_BY_KEY)
         dim_values_snapshot = dict(dim_values)
         original_snapshot = dict(original_brightness)
+        last_applied_snapshot = dict(last_applied_brightness)
     data = {
         "mode": "default" if preset_active else "user",
         "target": target,
@@ -776,6 +861,7 @@ def save_config(clean_exit=False):
         "dim_all": int(dim_all),
         "dim_monitors": {key: int(val) for key, val in dim_values_snapshot.items()},
         "original_brightness": original_snapshot,
+        "last_applied_brightness": last_applied_snapshot,
         "clean_exit": clean_exit,
     }
     last_error = None
@@ -846,9 +932,9 @@ _root_error = None
 def tk_thread_main():
     global root_window, _root_error
     try:
-        ctypes.windll.user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
-        ctypes.windll.user32.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
-        ctypes.windll.user32.SetThreadDpiAwarenessContext(
+        _user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+        _user32.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+        _user32.SetThreadDpiAwarenessContext(
             ctypes.c_void_p(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
     except Exception:
         pass
@@ -897,7 +983,7 @@ if not _root_ready.wait(10) or root_window is None:
                "Eyedim could not initialize the interface (timeout).")
     _tray_debug(message)
     try:
-        ctypes.windll.user32.MessageBoxW(0, message, "Eyedim", 0x10)
+        _user32.MessageBoxW(0, message, "Eyedim", 0x10)
     except Exception:
         pass
     sys.exit(1)
@@ -964,11 +1050,13 @@ def _show_tooltip(text, x_root, y_root):
         GWL_EXSTYLE = -20
         WS_EX_TOOLWINDOW = 0x00000080
         WS_EX_NOACTIVATE = 0x08000000
-        ex = ctypes.windll.user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-        ctypes.windll.user32.SetWindowLongW(
-            hwnd, GWL_EXSTYLE, ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
-        ctypes.windll.user32.SetWindowPos(
-            hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
+        hwnd_value = wintypes.HWND(int(hwnd))
+        get_long = _GetWindowLong or _user32.GetWindowLongW
+        set_long = _SetWindowLong or _user32.SetWindowLongW
+        ex = get_long(hwnd_value, GWL_EXSTYLE)
+        set_long(hwnd_value, GWL_EXSTYLE, ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
+        _user32.SetWindowPos(
+            hwnd_value, HWND_TOPMOST, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
     except Exception:
         pass
     ww = win.winfo_reqwidth()
@@ -1000,11 +1088,13 @@ def _ui_scale():
     except Exception:
         return 1.0
 
-_ui_photo_cache = {}
+_ui_photo_cache = OrderedDict()
+_UI_CACHE_MAX = 192
 
 def _ui_photo(key, w, h, paint, supersample=4):
     cached = _ui_photo_cache.get(key)
     if cached is not None:
+        _ui_photo_cache.move_to_end(key)
         return cached
     w = max(1, int(round(w)))
     h = max(1, int(round(h)))
@@ -1014,6 +1104,8 @@ def _ui_photo(key, w, h, paint, supersample=4):
     from PIL import ImageTk
     photo = ImageTk.PhotoImage(img)
     _ui_photo_cache[key] = photo
+    if len(_ui_photo_cache) > _UI_CACHE_MAX:
+        _ui_photo_cache.popitem(last=False)
     return photo
 
 def _ui_font(size, bold=True):
@@ -1029,6 +1121,11 @@ def _ui_font(size, bold=True):
 
 def _ui_clear_photo_cache():
     _ui_photo_cache.clear()
+    try:
+        _spectrum_photo_cache.clear()
+        _eyedropper_icon_cache.clear()
+    except NameError:
+        pass
 
 _feather_photo_cache = {}
 
@@ -1172,13 +1269,12 @@ def _push_color_to_history(hex_color):
     color_history = updated[:COLOR_HISTORY_MAX]
 
 def set_accent_color(new_hex, record_history=True, persist=True):
-    global accent_color, ACCENT
+    global accent_color
     normalized = _normalize_hex_color(new_hex, "")
     if not normalized:
         return
     changed = normalized != accent_color
     accent_color = normalized
-    ACCENT = normalized
     try:
         for _w in _monitor_outline_wins:
             _w.configure(bg=normalized)
@@ -1285,11 +1381,11 @@ def apply_gamma_values(values):
                 continue
             ramp_bytes = build_gamma_ramp(int(round(pair[0])), int(round(pair[1])))
             ramp = (ctypes.c_ushort * 768).from_buffer_copy(ramp_bytes)
-            if not ctypes.windll.gdi32.SetDeviceGammaRamp(int(hdc), ramp):
+            if not _gdi32.SetDeviceGammaRamp(int(hdc), ramp):
                 _gamma_fail_once(
                     m["key"],
                     "SetDeviceGammaRamp failed err="
-                    f"{ctypes.windll.kernel32.GetLastError()}")
+                    f"{ctypes.get_last_error()}")
         except Exception as exc:
             _gamma_fail_once(m["key"], f"gamma error: {exc}")
         finally:
@@ -1321,44 +1417,56 @@ _shutting_down = threading.Event()
 gamma_lock = threading.Lock()
 gamma_dirty = threading.Event()
 _gamma = {
-    "from": (float(current_night_light), float(effective_contrast())),
     "to": (float(current_night_light), float(effective_contrast())),
-    "t0": 0.0,
-    "dur": 0.0,
     "force": True,
     "restore_due": None,
     "restore_last": None,
-    "mode": "static",
-    "keys": (),
 }
+_gamma_states = {}
 
-def _gamma_value_at(now):
-    g = _gamma
-    if g["dur"] <= 0 or now >= g["t0"] + g["dur"]:
-        return g["to"]
-    p = (now - g["t0"]) / g["dur"]
+def _gamma_state_value(state, now):
+    if state["dur"] <= 0 or now >= state["t0"] + state["dur"]:
+        return state["to"]
+    p = (now - state["t0"]) / state["dur"]
     p = p * p * (3 - 2 * p)
-    (a0, b0), (a1, b1) = g["from"], g["to"]
+    (a0, b0), (a1, b1) = state["from"], state["to"]
     return a0 + (a1 - a0) * p, b0 + (b1 - b0) * p
 
 def request_gamma_update(nl=None, c=None, instant=False, all_monitors=False):
     now = time.monotonic()
-    keys = tuple(monitor_values) if (all_monitors or target == "all") else (target,)
+    with _monitor_lock:
+        monitor_items = {key: tuple(vals) for key, vals in monitor_values.items()}
+    if all_monitors or target == "all":
+        keys = set(monitor_items)
+    else:
+        keys = {target} if target in monitor_items else set()
     with gamma_lock:
-        cur = _gamma_value_at(now)
         old = _gamma["to"]
         new = (float(old[0] if nl is None else nl),
                float(old[1] if c is None else c))
-        dist = max(abs(new[0] - cur[0]), abs(new[1] - cur[1]))
-        _gamma["from"] = cur
+        for key, vals in monitor_items.items():
+            desired = new if key in keys else (float(vals[1]), float(vals[2]))
+            state = _gamma_states.get(key)
+            cur = _gamma_state_value(state, now) if state else desired
+            if state is not None and state["to"] == desired:
+                if instant:
+                    state["from"] = desired
+                    state["to"] = desired
+                    state["t0"] = now
+                    state["dur"] = 0.0
+                continue
+            dist = max(abs(desired[0] - cur[0]), abs(desired[1] - cur[1]))
+            _gamma_states[key] = {
+                "from": cur,
+                "to": desired,
+                "t0": now,
+                "dur": 0.0 if (instant or dist <= GAMMA_INSTANT_DELTA)
+                       else GAMMA_FADE_FULL * min(1.0, dist / 100.0),
+            }
+        for key in list(_gamma_states):
+            if key not in monitor_items:
+                _gamma_states.pop(key, None)
         _gamma["to"] = new
-        _gamma["t0"] = now
-        _gamma["mode"] = "target"
-        _gamma["keys"] = keys
-        if instant or dist <= GAMMA_INSTANT_DELTA:
-            _gamma["dur"] = 0.0
-        else:
-            _gamma["dur"] = GAMMA_FADE_FULL * min(1.0, dist / 100.0)
         if instant:
             _gamma["force"] = True
     gamma_dirty.set()
@@ -1366,14 +1474,17 @@ def request_gamma_update(nl=None, c=None, instant=False, all_monitors=False):
 def request_gamma_static(instant=True):
     now = time.monotonic()
     pair = (float(current_night_light), float(effective_contrast()))
+    with _monitor_lock:
+        monitor_items = list(monitor_values)
     with gamma_lock:
-        _gamma["from"] = pair
+        for key in monitor_items:
+            _gamma_states[key] = {
+                "from": pair, "to": pair, "t0": now, "dur": 0.0}
+        for key in list(_gamma_states):
+            if key not in monitor_items:
+                _gamma_states.pop(key, None)
         _gamma["to"] = pair
-        _gamma["t0"] = now
-        _gamma["dur"] = 0.0
         _gamma["force"] = True
-        _gamma["mode"] = "static"
-        _gamma["keys"] = ()
     gamma_dirty.set()
 
 def gamma_target():
@@ -1397,29 +1508,27 @@ def gamma_worker():
     observed = None
     while True:
         now = time.monotonic()
+        with _monitor_lock:
+            monitor_items = {key: tuple(vals) for key, vals in monitor_values.items()}
         with gamma_lock:
-            nl, c = _gamma_value_at(now)
-            fading = _gamma["dur"] > 0 and now < _gamma["t0"] + _gamma["dur"]
+            values = {}
+            fading = False
+            for key, vals in monitor_items.items():
+                state = _gamma_states.get(key)
+                if state is not None:
+                    values[key] = _gamma_state_value(state, now)
+                    if state["dur"] > 0 and now < state["t0"] + state["dur"]:
+                        fading = True
+                else:
+                    values[key] = (vals[1], vals[2])
             force = _gamma["force"]
             _gamma["force"] = False
-            mode = _gamma["mode"]
-            keys = _gamma["keys"]
             due = _gamma["restore_due"]
             if due is not None and now >= due:
                 force = True
                 last = _gamma["restore_last"]
                 _gamma["restore_due"] = last if last > due else None
                 due = _gamma["restore_due"]
-
-        values = {}
-        with _monitor_lock:
-            monitor_items = list(monitor_values.items())
-        for key, vals in monitor_items:
-            values[key] = (vals[1], vals[2])
-        if mode == "target":
-            for key in keys:
-                if key in values:
-                    values[key] = (nl, c)
 
         signature = tuple(sorted(
             (key, int(round(pair[0])), int(round(pair[1])))
@@ -1465,7 +1574,10 @@ class _VcpWriter:
         self.event.set()
 
     def _run(self):
-        dxva2 = ctypes.windll.dxva2
+        dxva2 = _dxva2
+        if dxva2 is None:
+            self.on_fail()
+            return
         try:
             while True:
                 self.event.wait()
@@ -1493,22 +1605,19 @@ class _VcpWriter:
                 pass
 
 def _open_vcp_writers(on_fail):
-    if _vcp_failures >= VCP_MAX_FAILURES:
+    if _vcp_failures >= VCP_MAX_FAILURES or _dxva2 is None:
         return None
     handles = []
     try:
-        infos = sbc.list_monitors_info()
-        if not infos or not all(
-                "VCP" in getattr(i.get("method"), "__name__", str(i.get("method")))
-                for i in infos):
-            return None
-        dxva2 = ctypes.windll.dxva2
+        dxva2 = _dxva2
         dxva2.SetVCPFeature.argtypes = (wintypes.HANDLE, wintypes.BYTE, wintypes.DWORD)
         dxva2.DestroyPhysicalMonitor.argtypes = (wintypes.HANDLE,)
         mapping = []
         with _monitor_lock:
             monitors_snapshot = list(MONITORS)
-        for m in monitors_snapshot:
+        expected = [m for m in monitors_snapshot
+                    if "VCP" in str(m.get("sbc_method") or "")]
+        for m in expected:
             hmon = wintypes.HMONITOR(m.get("hmon"))
             count = wintypes.DWORD()
             if not m.get("hmon") or not dxva2.GetNumberOfPhysicalMonitorsFromHMONITOR(
@@ -1521,13 +1630,15 @@ def _open_vcp_writers(on_fail):
                 raise OSError("GetPhysicalMonitorsFromHMONITOR failed")
             handles.append(arr[0].handle)
             mapping.append((m["key"], arr[0].handle))
-        if len(mapping) != len(monitors_snapshot):
+        if not mapping:
+            return None
+        if len(mapping) != len(expected):
             raise OSError("monitor count mismatch")
         return {key: _VcpWriter(handle, on_fail) for key, handle in mapping}
     except Exception:
         for h in handles:
             try:
-                ctypes.windll.dxva2.DestroyPhysicalMonitor(h)
+                _dxva2.DestroyPhysicalMonitor(h)
             except Exception:
                 pass
         return None
@@ -1558,6 +1669,10 @@ def sync_desired_values():
 def _desired_snapshot():
     with _monitor_lock:
         return (dict(desired_values), dict(MONITOR_BY_KEY))
+
+def _mark_applied(key, value):
+    with _monitor_lock:
+        last_applied_brightness[key] = int(value)
 
 def brightness_worker():
     global _vcp_failures, _brightness_force
@@ -1605,6 +1720,7 @@ def brightness_worker():
             last[key] = int(val)
             pos[key] = float(val)
             vel[key] = 0.0
+            _mark_applied(key, int(val))
         fail_streak = 0
         last_time = time.monotonic()
         schedule_gamma_restore(GAMMA_RESTORE_DELAY)
@@ -1663,6 +1779,7 @@ def brightness_worker():
                 if writers and key in writers:
                     writers[key].post(val)
                     last[key] = val
+                    _mark_applied(key, val)
                 elif m:
                     idx = _sbc_index(m)
                     if idx is None:
@@ -1672,6 +1789,7 @@ def brightness_worker():
                         with _display_io_lock:
                             sbc.set_brightness(val, display=idx)
                         last[key] = val
+                        _mark_applied(key, val)
                         fail_streak = 0
                         schedule_gamma_restore(GAMMA_RESTORE_DELAY)
                     except Exception:
@@ -1862,6 +1980,8 @@ class POWERBROADCAST_SETTING(ctypes.Structure):
                 ("Data", ctypes.c_uint32)]
 
 def start_display_watcher():
+    global _watcher_hwnd
+
     def run():
         try:
             display_state = {"last": None}
@@ -1905,9 +2025,10 @@ def start_display_watcher():
             wc.lpfnWndProc = wndproc
             cls = win32gui.RegisterClass(wc)
             hwnd = win32gui.CreateWindow(cls, "EyedimWatcher", 0, 0, 0, 0, 0, 0, 0, wc.hInstance, None)
+            _watcher_hwnd = hwnd
 
             try:
-                reg = ctypes.windll.user32.RegisterPowerSettingNotification
+                reg = _user32.RegisterPowerSettingNotification
                 reg.restype = ctypes.c_void_p
                 reg.argtypes = [wintypes.HANDLE, ctypes.POINTER(GUID), wintypes.DWORD]
                 reg(hwnd, ctypes.byref(GUID_CONSOLE_DISPLAY_STATE), DEVICE_NOTIFY_WINDOW_HANDLE)
@@ -1921,7 +2042,7 @@ def start_display_watcher():
                 print(f"Session notification error: {e}")
 
             try:
-                user32 = ctypes.windll.user32
+                user32 = _user32
                 user32.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int,
                                                   ctypes.c_uint, ctypes.c_uint]
                 user32.RegisterHotKey(hwnd, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_D)
@@ -2381,8 +2502,10 @@ def draw_vector_eyedropper(canvas, x, y, color=DEFAULT_ACCENT):
     canvas.create_image(x, y, image=photo, anchor="center")
 
 def _sample_cursor_rgb():
-    user32 = ctypes.windll.user32
-    gdi32 = ctypes.windll.gdi32
+    user32 = _user32
+    gdi32 = _gdi32
+    if user32 is None or gdi32 is None:
+        return None
     pt = wintypes.POINT()
     if not user32.GetCursorPos(ctypes.byref(pt)):
         return None
@@ -2475,8 +2598,8 @@ def _popup_watch_check():
         return
     try:
         hwnd = _dim_root_hwnd(popup_window) or popup_window.winfo_id()
-        fg = ctypes.windll.user32.GetForegroundWindow()
-        if fg and (fg == hwnd or ctypes.windll.user32.GetAncestor(fg, 2) == hwnd):
+        fg = _user32.GetForegroundWindow()
+        if fg and (fg == hwnd or _user32.GetAncestor(fg, 2) == hwnd):
             _popup_watch_job = root_window.after(180, _popup_watch_check)
             return
     except Exception:
@@ -2501,7 +2624,7 @@ def _hwnd_inside(hwnd, top):
     if not hwnd or not top:
         return False
     try:
-        user32 = ctypes.windll.user32
+        user32 = _user32
         rh = user32.GetAncestor(hwnd, 2) or hwnd
         rt = user32.GetAncestor(top, 2) or top
         return rh == rt
@@ -2515,7 +2638,7 @@ def _mouse_watch_check():
         return
     try:
         import ctypes.wintypes as wt
-        down = bool(ctypes.windll.user32.GetAsyncKeyState(0x01) & 0x8000)
+        down = bool(_user32.GetAsyncKeyState(0x01) & 0x8000)
         if not _mouse_watch_armed:
             if not down:
                 _mouse_watch_armed = True
@@ -2523,8 +2646,8 @@ def _mouse_watch_check():
             return
         if down and not _mouse_was_down:
             pt = wt.POINT()
-            ctypes.windll.user32.GetCursorPos(ctypes.byref(pt))
-            hwnd = ctypes.windll.user32.WindowFromPoint(pt)
+            _user32.GetCursorPos(ctypes.byref(pt))
+            hwnd = _user32.WindowFromPoint(pt)
             popup_hwnd = _dim_root_hwnd(popup_window) or popup_window.winfo_id()
             if color_picker_window is not None:
                 color_hwnd = _dim_root_hwnd(color_picker_window) or color_picker_window.winfo_id()
@@ -2553,7 +2676,7 @@ def _mouse_watch_check():
 def _start_mouse_watch():
     global _mouse_watch_job, _mouse_watch_armed, _mouse_was_down
     _cancel_mouse_watch()
-    _mouse_watch_armed = bool(ctypes.windll.user32.GetAsyncKeyState(0x01) & 0x8000)
+    _mouse_watch_armed = bool(_user32.GetAsyncKeyState(0x01) & 0x8000)
     _mouse_was_down = _mouse_watch_armed
     _mouse_watch_job = root_window.after(80, _mouse_watch_check)
 
@@ -2605,7 +2728,8 @@ def close_about():
             pass
         about_window = None
 
-_spectrum_photo_cache = {}
+_spectrum_photo_cache = OrderedDict()
+_SPECTRUM_CACHE_MAX = 16
 
 def _build_excel_spectrum_image(w, h, lum=1.0):
     lum_q = int(round(max(0.1, min(1.0, lum)) * 100))
@@ -2624,6 +2748,8 @@ def _build_excel_spectrum_image(w, h, lum=1.0):
             r, g, b = _hsv_to_rgb(hue, sat, val)
             px[x, y] = (int(round(r)), int(round(g)), int(round(b)))
     _spectrum_photo_cache[key] = img
+    if len(_spectrum_photo_cache) > _SPECTRUM_CACHE_MAX:
+        _spectrum_photo_cache.popitem(last=False)
     return img
 
 def _build_lum_bar_image(w, h, hue_deg, sat):
@@ -2641,6 +2767,8 @@ def _build_lum_bar_image(w, h, hue_deg, sat):
         for x in range(w):
             px[x, y] = row_col
     _spectrum_photo_cache[key] = img
+    if len(_spectrum_photo_cache) > _SPECTRUM_CACHE_MAX:
+        _spectrum_photo_cache.popitem(last=False)
     return img
 
 def open_color_picker():
@@ -2694,7 +2822,7 @@ def _show_color_picker_ui():
 
     win.update_idletasks()
     try:
-        hwnd = ctypes.windll.user32.GetParent(win.winfo_id())
+        hwnd = _user32.GetParent(win.winfo_id())
         if not hwnd:
             hwnd = win.winfo_id()
         ctypes.windll.dwmapi.DwmSetWindowAttribute(
@@ -3053,9 +3181,9 @@ def _show_color_picker_ui():
     def _poll_eyedropper():
         if not state["sampling"] or color_picker_window is not win:
             return
-        l_state = ctypes.windll.user32.GetAsyncKeyState(0x01)
-        r_state = ctypes.windll.user32.GetAsyncKeyState(0x02)
-        esc_state = ctypes.windll.user32.GetAsyncKeyState(0x1B)
+        l_state = _user32.GetAsyncKeyState(0x01)
+        r_state = _user32.GetAsyncKeyState(0x02)
+        esc_state = _user32.GetAsyncKeyState(0x1B)
         l_down = bool(l_state & 0x8000)
         l_pressed = bool(l_state & 0x8001)
         r_pressed = bool(r_state & 0x8001)
@@ -3088,9 +3216,9 @@ def _show_color_picker_ui():
         if state["sampling"]:
             stop_eyedropper(restore_on_cancel=True)
             return
-        ctypes.windll.user32.GetAsyncKeyState(0x01)
-        ctypes.windll.user32.GetAsyncKeyState(0x02)
-        ctypes.windll.user32.GetAsyncKeyState(0x1B)
+        _user32.GetAsyncKeyState(0x01)
+        _user32.GetAsyncKeyState(0x02)
+        _user32.GetAsyncKeyState(0x1B)
         state["sample_prev_hex"] = state["hex"]
         state["sampling"] = True
         state["wait_release"] = True
@@ -3155,65 +3283,29 @@ def _show_color_picker_ui():
     win.update_idletasks()
     pw = max(int(310 * scale), win.winfo_reqwidth())
     ph = win.winfo_reqheight()
-    sw = win.winfo_screenwidth()
-    sh = win.winfo_screenheight()
+    wl, wt, wr, wb = _active_monitor_work_area()
     if popup_window is not None:
         px = popup_window.winfo_x()
         py = popup_window.winfo_y()
-        x_pos = max(10, min(sw - pw - 10, px + popup_window.winfo_width() - pw))
-        y_pos = max(10, min(sh - ph - 10, py - ph - 8))
+        pw_popup = popup_window.winfo_width()
+        ph_popup = popup_window.winfo_height()
+        x_pos = max(wl + 10, min(wr - pw - 10, px + pw_popup - pw))
+        if py - ph - 8 >= wt:
+            y_pos = py - ph - 8
+        elif px - pw - 8 >= wl:
+            x_pos = px - pw - 8
+            y_pos = max(wt + 10, min(wb - ph - 10, py))
+        else:
+            y_pos = min(wb - ph - 10, py + ph_popup + 8)
     else:
-        x_pos = max(10, (sw - pw) // 2)
-        y_pos = max(10, (sh - ph) // 2)
+        x_pos = max(wl + 10, (wr - pw) // 2)
+        y_pos = max(wt + 10, (wb - ph) // 2)
     win.geometry(f"{pw}x{ph}+{x_pos}+{y_pos}")
 
     win.protocol("WM_DELETE_WINDOW", dismiss_without_apply)
     win.bind("<Escape>", dismiss_without_apply)
     win.bind("<Return>", lambda e: None if e.widget is hex_entry else apply_and_close(e))
 
-    def _check_color_focus():
-        global _color_focus_job
-        _color_focus_job = None
-        if color_picker_window is not win:
-            return
-        if state["sampling"]:
-            return
-        try:
-            color_hwnd = _dim_root_hwnd(win) or win.winfo_id()
-            fg = ctypes.windll.user32.GetForegroundWindow()
-            if fg and (fg == color_hwnd or ctypes.windll.user32.GetAncestor(fg, 2) == color_hwnd):
-                return
-            if popup_window is not None:
-                popup_hwnd = _dim_root_hwnd(popup_window) or popup_window.winfo_id()
-                if fg and (fg == popup_hwnd or ctypes.windll.user32.GetAncestor(fg, 2) == popup_hwnd):
-                    close_color_picker()
-                    popup_window.focus_force()
-                    return
-        except Exception:
-            pass
-        close_color_picker()
-
-    def _on_color_focus_out(e):
-        global _color_focus_job
-        if state["sampling"]:
-            return
-        if _color_focus_job is not None:
-            try:
-                root_window.after_cancel(_color_focus_job)
-            except Exception:
-                pass
-        _color_focus_job = root_window.after(140, _check_color_focus)
-
-    def _cancel_color_focus():
-        global _color_focus_job
-        if _color_focus_job is not None:
-            try:
-                root_window.after_cancel(_color_focus_job)
-            except Exception:
-                pass
-            _color_focus_job = None
-
-    win.bind("<FocusIn>", lambda e: _cancel_color_focus(), add="+")
     win.deiconify()
     win.focus_force()
 
@@ -3246,7 +3338,7 @@ def _show_about_ui():
 
     win.update_idletasks()
     try:
-        hwnd = ctypes.windll.user32.GetParent(win.winfo_id())
+        hwnd = _user32.GetParent(win.winfo_id())
         if not hwnd:
             hwnd = win.winfo_id()
         ctypes.windll.dwmapi.DwmSetWindowAttribute(
@@ -3440,18 +3532,18 @@ def _monitor_position_text(m):
     cx = (m["rect"][0] + m["rect"][2]) / 2.0
     cy = (m["rect"][1] + m["rect"][3]) / 2.0
     if (maxx - minx) > (maxy - miny):
-        return "слева" if cx < (minx + maxx) / 2.0 else "справа"
-    return "сверху" if cy < (miny + maxy) / 2.0 else "снизу"
+        return t("pos_left") if cx < (minx + maxx) / 2.0 else t("pos_right")
+    return t("pos_top") if cy < (miny + maxy) / 2.0 else t("pos_bottom")
 
 def _target_name():
     if target == "all":
-        return "Все мониторы"
+        return t("target_all")
     m = MONITOR_BY_KEY.get(target) or {}
-    return f"Монитор {m.get('index', 0) + 1}"
+    return t("target_mon").format(m.get("index", 0) + 1)
 
 def _target_subtitle():
     if target == "all":
-        return "одни настройки для всех"
+        return t("target_all_sub")
     m = MONITOR_BY_KEY.get(target) or {}
     name = m.get("name") or "Display"
     return f"{name} · {_monitor_position_text(m)}"
@@ -3500,67 +3592,6 @@ def _canvas_round_rect(c, x0, y0, x1, y1, r, fill, outline="", width=1, tags=())
            x1 - r, y1, x0 + r, y1, x0, y1, x0, y1 - r, x0, y0 + r, x0, y0]
     return c.create_polygon(pts, smooth=True, fill=fill, outline=outline,
                             width=width, tags=tags)
-
-def _draw_monitor_glyph(c, box, m, active, hover, s):
-    l, t, r, b = box
-    bw, bh = r - l, b - t
-    if bw < 9 or bh < 9:
-        return
-    tags = ("mon", m["key"])
-    rect = m["rect"]
-    aspect = (rect[2] - rect[0]) / float(max(1, rect[3] - rect[1]))
-    stand_h = max(4.0, bh * 0.24)
-    avail_h = max(4.0, bh - stand_h - 0.5)
-    body_w = min(bw * 0.95, avail_h * aspect)
-    body_h = body_w / aspect
-    if body_h > avail_h:
-        body_h = avail_h
-        body_w = body_h * aspect
-    cx = (l + r) / 2.0
-    x0, x1 = cx - body_w / 2.0, cx + body_w / 2.0
-    y0 = t + (bh - stand_h - body_h) / 2.0
-    y1 = y0 + body_h
-    base_y = b - 1.2
-
-    if active:
-        outline = accent_color
-        screen = "#f6dcb0"
-        number = "#9c5c08"
-        ring = 1.2
-    elif hover:
-        outline = accent_color
-        screen = "#fbf0dd"
-        number = accent_color
-        ring = 1.1
-    else:
-        outline = "#c3c4cc"
-        screen = "#e6e7ed"
-        number = "#8b8c95"
-        ring = 1.0
-
-    stand_col = "#b7b8c1"
-    base_w = max(6.0, body_w * 0.55)
-    _canvas_round_rect(c, cx - base_w / 2.0, base_y - 1.8, cx + base_w / 2.0, base_y + 0.4,
-                       1.0, fill=stand_col, tags=tags)
-    neck_w = max(1.8, body_w * 0.08)
-    c.create_polygon(cx - neck_w, y1 - 0.8, cx + neck_w, y1 - 0.8,
-                     cx + neck_w * 1.5, base_y - 1.8,
-                     cx - neck_w * 1.5, base_y - 1.8,
-                     fill=stand_col, outline="", tags=tags)
-
-    radius = max(1.2, min(2.6, body_h * 0.13))
-    _canvas_round_rect(c, x0, y0, x1, y1, radius,
-                       fill="#ffffff", outline=outline, width=ring, tags=tags)
-    inset_x = max(1.0, body_w * 0.045)
-    inset_top = max(1.0, body_h * 0.07)
-    inset_bottom = max(2.0, body_h * 0.18)
-    _canvas_round_rect(c, x0 + inset_x, y0 + inset_top, x1 - inset_x, y1 - inset_bottom,
-                       max(0.6, radius * 0.45), fill=screen, tags=tags)
-    if body_w >= 14 and body_h >= 10:
-        c.create_text(cx, (y0 + inset_top + y1 - inset_bottom) / 2.0,
-                      text=str(m.get("index", 0) + 1),
-                      fill=number, font=("Segoe UI", max(6, int(7 * s)), "bold"),
-                      tags=tags)
 
 def _monitor_photo(m, bw, bh, active, hover):
     s = _ui_scale()
@@ -3651,127 +3682,6 @@ def _draw_mini_map(canvas=None, width=None, height=None):
     except Exception:
         pass
 
-def _draw_all_link_legacy(canvas=None):
-    c = canvas if canvas is not None else all_link_ref
-    if c is None:
-        return
-    try:
-        c.delete("all")
-        s = _ui_scale()
-        active = (target == "all")
-        col = accent_color if (active or _link_hover) else "#a9aab3"
-        soft = "#f6dcb0" if active else ("#fbf0dd" if _link_hover else "#e6e7ed")
-        n = len(MONITORS)
-        if n == 0:
-            return
-        lw = max(1, int(round(s)))
-        pad = 1.5
-        gap = 4.0 if n <= 2 else 3.0
-        w = max(6.0, (44 - 2 * pad - (n - 1) * gap) / n)
-        h = min(11.0, w * 0.62)
-        if h < w * 0.62:
-            w = h / 0.62
-        total_w = n * w + (n - 1) * gap
-        start_x = (44 - total_w) / 2.0
-        y0 = 2.5
-        body_bottom = y0 + h
-        stand_h = 2.0
-        xs = [start_x + i * (w + gap) for i in range(n)]
-        centers = [(x + w / 2.0, body_bottom + stand_h) for x in xs]
-
-        for i in range(n - 1):
-            x1, y1 = centers[i]
-            x2, y2 = centers[i + 1]
-            mid_x = (x1 + x2) / 2.0
-            sag = 3.2
-            c.create_line(x1 * s, y1 * s, mid_x * s, (max(y1, y2) + sag) * s,
-                          x2 * s, y2 * s, smooth=True, fill=col, width=lw)
-        if n > 1:
-            c.create_line(centers[0][0] * s, centers[0][1] * s,
-                          (centers[0][0] - 4.0) * s, (centers[0][1] + 3.2) * s,
-                          (centers[0][0] - 2.2) * s, (centers[0][1] + 4.8) * s,
-                          smooth=True, fill=col, width=lw)
-            c.create_line(centers[-1][0] * s, centers[-1][1] * s,
-                          (centers[-1][0] + 4.0) * s, (centers[-1][1] + 3.2) * s,
-                          (centers[-1][0] + 2.2) * s, (centers[-1][1] + 4.8) * s,
-                          smooth=True, fill=col, width=lw)
-
-        for x, m in zip(xs, MONITORS):
-            x0 = x * s
-            yy0 = y0 * s
-            bw, bh = w * s, h * s
-            _canvas_round_rect(c, x0, yy0, x0 + bw, yy0 + bh, 1.3 * s,
-                               fill="#ffffff", outline=col, width=1)
-            _canvas_round_rect(c, x0 + 1.0 * s, yy0 + 1.0 * s,
-                               x0 + bw - 1.0 * s, yy0 + bh - 2.0 * s,
-                               0.7 * s, fill=soft)
-            c.create_line(x0 + bw / 2.0, yy0 + bh, x0 + bw / 2.0,
-                          (body_bottom + stand_h) * s, fill=col, width=lw)
-            c.create_line(x0 + bw * 0.32, (body_bottom + stand_h) * s,
-                          x0 + bw * 0.68, (body_bottom + stand_h) * s,
-                          fill=col, width=lw)
-    except Exception:
-        pass
-
-def _all_link_photo(w, h, active, hover):
-    s = _ui_scale()
-    n = len(MONITORS)
-    key = ("link", w, h, active, hover, accent_color, n)
-
-    def paint(d, k):
-        col = accent_color if (active or hover) else LINK_INACTIVE
-        soft = LINK_ACTIVE_SOFT if active else (LINK_HOVER_SOFT if hover else LINK_SOFT)
-        lw = max(1, int(round(1.4 * s * k)))
-
-        def U(v):
-            return v * s * k
-
-        pad = 1.5
-        gap = 4.0 if n <= 2 else 3.0
-        ww = max(6.0, (44 - 2 * pad - (n - 1) * gap) / n)
-        hh = min(11.0, ww * 0.62)
-        if hh < ww * 0.62:
-            ww = hh / 0.62
-        total = n * ww + (n - 1) * gap
-        start = (44 - total) / 2.0
-        y0 = 2.5
-        body_bottom = y0 + hh
-        stand_h = 2.0
-        xs = [start + i * (ww + gap) for i in range(max(1, n))]
-        centers = [(x + ww / 2.0, body_bottom + stand_h) for x in xs]
-
-        for i in range(max(0, n - 1)):
-            x1, y1 = centers[i]
-            x2, y2 = centers[i + 1]
-            mid_x = (x1 + x2) / 2.0
-            d.line([U(x1), U(y1), U(mid_x), U(max(y1, y2) + 3.2), U(x2), U(y2)],
-                   fill=col, width=lw, joint="curve")
-        if n > 1:
-            x1, y1 = centers[0]
-            d.line([U(x1), U(y1), U(x1 - 4.0), U(y1 + 3.2),
-                    U(x1 - 2.2), U(y1 + 4.8)], fill=col, width=lw, joint="curve")
-            x2, y2 = centers[-1]
-            d.line([U(x2), U(y2), U(x2 + 4.0), U(y2 + 3.2),
-                    U(x2 + 2.2), U(y2 + 4.8)], fill=col, width=lw, joint="curve")
-
-        for x in xs[:n]:
-            x0 = U(x)
-            yy0 = U(y0)
-            bw = U(ww)
-            bh = U(hh)
-            d.rounded_rectangle([x0, yy0, x0 + bw, yy0 + bh],
-                                radius=U(1.3), fill=MONITOR_BODY, outline=col,
-                                width=max(1, int(round(s * k))))
-            d.rounded_rectangle([x0 + U(1.0), yy0 + U(1.0),
-                                 x0 + bw - U(1.0), yy0 + bh - U(2.0)],
-                                radius=U(0.7), fill=soft)
-            d.line([x0 + bw / 2.0, yy0 + bh, x0 + bw / 2.0, U(body_bottom + stand_h)],
-                   fill=col, width=lw)
-            d.line([x0 + bw * 0.32, U(body_bottom + stand_h),
-                    x0 + bw * 0.68, U(body_bottom + stand_h)],
-                   fill=col, width=lw)
-    return _ui_photo(key, w, h, paint)
-
 def _draw_all_link(canvas=None):
     c = canvas if canvas is not None else all_link_ref
     if c is None:
@@ -3835,14 +3745,18 @@ def _show_monitor_outline(m):
             WS_EX_TOOLWINDOW = 0x00000080
             WS_EX_NOACTIVATE = 0x08000000
             try:
-                ex = ctypes.windll.user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-                ctypes.windll.user32.SetWindowLongW(
-                    hwnd, GWL_EXSTYLE,
+                hwnd_value = wintypes.HWND(int(hwnd))
+                get_long = _GetWindowLong or _user32.GetWindowLongW
+                set_long = _SetWindowLong or _user32.SetWindowLongW
+                ex = get_long(hwnd_value, GWL_EXSTYLE)
+                set_long(
+                    hwnd_value, GWL_EXSTYLE,
                     ex | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
             except Exception:
                 pass
-            ctypes.windll.user32.SetWindowPos(
-                hwnd, -1, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+            _user32.SetWindowPos(
+                wintypes.HWND(int(hwnd)), HWND_TOPMOST, 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
             _monitor_outline_wins.append(w)
         except Exception:
             pass
@@ -3856,6 +3770,9 @@ def _map_key_under(event):
 def _on_map_motion(event):
     global _mini_hover_key
     key = _map_key_under(event)
+    if key and key not in MONITOR_BY_KEY:
+        _draw_mini_map()
+        key = _map_key_under(event)
     if key != _mini_hover_key:
         _mini_hover_key = key
         _draw_mini_map()
@@ -3906,14 +3823,31 @@ def _refresh_target_ui():
 
 def _set_target(new_target):
     global target, current_brightness, current_night_light, current_contrast
-    global preset_active, preset_snapshot, current_dim
+    global preset_active, preset_snapshot, current_dim, dim_all
     if new_target != "all" and new_target not in monitor_values:
         new_target = "all"
-    target = new_target
-    preset_active = False
-    preset_snapshot = None
-    current_brightness, current_night_light, current_contrast = target_values()
-    current_dim = target_dim()
+    restored = False
+    with _monitor_lock:
+        if preset_snapshot is not None:
+            all_values[:] = preset_snapshot["all"]
+            for key, vals in preset_snapshot["monitors"].items():
+                if key in monitor_values:
+                    monitor_values[key] = list(vals)
+            for key, val in preset_snapshot.get("dim_monitors", {}).items():
+                if key in dim_values:
+                    dim_values[key] = val
+            dim_all = preset_snapshot.get("dim_all", dim_all)
+            preset_active = False
+            preset_snapshot = None
+            restored = True
+        target = new_target
+        current_brightness, current_night_light, current_contrast = target_values()
+        current_dim = target_dim()
+    if restored:
+        sync_desired_values()
+        enqueue_brightness(None, force=True)
+        request_gamma_static()
+        _apply_dim_overlays()
     update_popup_labels_and_sliders()
     _refresh_target_ui()
     update_tray_icon()
@@ -3932,7 +3866,7 @@ def _dim_alpha(pct):
 def _dim_root_hwnd(w):
     try:
         child = w.winfo_id()
-        u = ctypes.windll.user32
+        u = _user32
         u.GetAncestor.restype = wintypes.HWND
         u.GetAncestor.argtypes = [wintypes.HWND, ctypes.c_uint]
         root = u.GetAncestor(child, 2)  # GA_ROOT
@@ -3944,18 +3878,23 @@ def _make_click_through(hwnd):
     if not hwnd:
         return
     try:
-        u = ctypes.windll.user32
+        u = _user32
         GWL_EXSTYLE = -20
         WS_EX_LAYERED = 0x00080000
         WS_EX_TRANSPARENT = 0x00000020
         WS_EX_TOOLWINDOW = 0x00000080
         WS_EX_NOACTIVATE = 0x08000000
-        ex = u.GetWindowLongW(hwnd, GWL_EXSTYLE)
-        u.SetWindowLongW(hwnd, GWL_EXSTYLE,
-                         ex | WS_EX_LAYERED | WS_EX_TRANSPARENT |
-                         WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
-        u.SetWindowPos(hwnd, 0, 0, 0, 0, 0,
-                      0x0002 | 0x0001 | 0x0004 | 0x0020 | 0x0010)
+        hwnd_value = wintypes.HWND(int(hwnd))
+        get_long = _GetWindowLong or u.GetWindowLongW
+        set_long = _SetWindowLong or u.SetWindowLongW
+        ex = get_long(hwnd_value, GWL_EXSTYLE)
+        set_long(
+            hwnd_value, GWL_EXSTYLE,
+            ex | WS_EX_LAYERED | WS_EX_TRANSPARENT |
+            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
+        u.SetWindowPos(
+            hwnd_value, HWND_TOP, 0, 0, 0, 0,
+            0x0002 | 0x0001 | 0x0004 | 0x0020 | 0x0010)
     except Exception:
         pass
 
@@ -3974,11 +3913,12 @@ def _create_dim_window(m):
 def _raise_popup_above_dim():
     if popup_window is not None:
         try:
-            hwnd = ctypes.windll.user32.GetParent(popup_window.winfo_id())
+            hwnd = _user32.GetParent(popup_window.winfo_id())
             if not hwnd:
                 hwnd = popup_window.winfo_id()
-            ctypes.windll.user32.SetWindowPos(
-                hwnd, -1, 0, 0, 0, 0, 0x0002 | 0x0001 | 0x0010)
+            _user32.SetWindowPos(
+                wintypes.HWND(int(hwnd)), HWND_TOPMOST,
+                0, 0, 0, 0, 0x0002 | 0x0001 | 0x0010)
         except Exception:
             pass
 
@@ -4104,7 +4044,7 @@ def _show_test_launcher():
     frame.pack(fill=tk.BOTH, expand=True)
     tk.Label(frame, text="Eyedim", font=("Segoe UI", 13, "bold"),
              fg=TEXT_COLOR, bg=PANEL_BG).pack(anchor="w")
-    hint = ("Управление яркостью, ночным светом и контрастом.") if LANG == "ru" else \
+    hint = ("Проверка матрицы: щелчок — далее, правая кнопка — назад, Esc — выход.") if LANG == "ru" else \
            ("Brightness, night light and contrast controls.")
     tk.Label(frame, text=hint, font=("Segoe UI", 8), fg=MUTED_COLOR, bg=PANEL_BG,
              justify="left", anchor="w", wraplength=int(230 * scale)).pack(anchor="w", pady=(2, 8))
@@ -4182,7 +4122,7 @@ def _show_popup_ui():
 
     win.update_idletasks()
     try:
-        hwnd = ctypes.windll.user32.GetParent(win.winfo_id())
+        hwnd = _user32.GetParent(win.winfo_id())
         if not hwnd:
             hwnd = win.winfo_id()
         ctypes.windll.dwmapi.DwmSetWindowAttribute(
@@ -4191,9 +4131,8 @@ def _show_popup_ui():
     except Exception:
         pass
 
-    screen_width = win.winfo_screenwidth()
-    screen_height = win.winfo_screenheight()
-    win.geometry(f"+{screen_width - pw - int(20 * scale)}+{screen_height - ph - int(60 * scale)}")
+    wl, wt, wr, wb = _active_monitor_work_area()
+    win.geometry(f"+{wr - pw - int(20 * scale)}+{wb - ph - int(60 * scale)}")
 
     frame = tk.Frame(win, padx=int(16 * scale), pady=int(14 * scale), bg=PANEL_BG)
     win.config(bg=PANEL_BG)
@@ -4381,9 +4320,8 @@ def _show_popup_ui():
             else:
                 wdg.grid_remove()
         h = int(round(popup_height() * scale))
-        sw = win.winfo_screenwidth()
-        sh = win.winfo_screenheight()
-        win.geometry(f"{pw}x{h}+{sw - pw - int(20 * scale)}+{sh - h - int(60 * scale)}")
+        wl, wt, wr, wb = _active_monitor_work_area()
+        win.geometry(f"{pw}x{h}+{wr - pw - int(20 * scale)}+{wb - h - int(60 * scale)}")
         draw_toggle()
         draw_palette_btn()
 
@@ -4401,12 +4339,6 @@ def _show_popup_ui():
     _attach_tooltip(tog_canvas, t("tooltip_contrast"))
     apply_contrast_visibility()
 
-    def on_popup_focus_out(e):
-        if _picking_color or color_picker_window is not None:
-            return
-        _schedule_popup_autoclose()
-
-    win.bind("<FocusIn>", lambda e: _cancel_popup_autoclose())
     _refresh_target_ui()
     update_popup_labels_and_sliders()
     _popup_opened_at = time.monotonic()
@@ -4418,7 +4350,6 @@ def _show_popup_ui():
 PANEL_TEST_SOLIDS = [(0, 0, 0), (255, 255, 255), (255, 0, 0),
                      (0, 255, 0), (0, 0, 255), (128, 128, 128)]
 PANEL_TEST_HINT_MS = 2500
-DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
 
 def _grid_lines(draw, w, h, cell, color):
     cx, cy = w // 2, h // 2
@@ -4544,7 +4475,7 @@ def _open_panel_test():
     close_about()
     _set_dim_suppressed(True)
 
-    user32 = ctypes.windll.user32
+    user32 = _user32
     old_ctx = None
     try:
         user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
@@ -4644,6 +4575,12 @@ def quit_app(icon, item):
     global _exiting
     _exiting = True
     _shutting_down.set()
+    if _watcher_hwnd:
+        try:
+            _user32.UnregisterHotKey(wintypes.HWND(int(_watcher_hwnd)), 1)
+            _user32.PostMessageW(wintypes.HWND(int(_watcher_hwnd)), 0x0012, 0, 0)
+        except Exception:
+            pass
     try:
         if icon is not None:
             icon.visible = False
@@ -4663,28 +4600,35 @@ def quit_app(icon, item):
     apply_gamma_direct(0, 50)
     save_config(clean_exit=True)
 
+    ui_done = threading.Event()
+
     def shutdown():
-        close_panel_test(restore_gamma=False)
-        close_popup()
-        close_about()
-        for w in list(_dim_windows.values()):
+        try:
+            close_panel_test(restore_gamma=False)
+            close_popup()
+            close_about()
+            for w in list(_dim_windows.values()):
+                try:
+                    w.destroy()
+                except Exception:
+                    pass
+            _dim_windows.clear()
             try:
-                w.destroy()
+                root_window.quit()
+                root_window.destroy()
             except Exception:
                 pass
-        _dim_windows.clear()
-        try:
-            root_window.quit()
-            root_window.destroy()
-        except Exception:
-            pass
-        try:
-            if icon is not None:
-                icon.stop()
-        except Exception:
-            pass
+        finally:
+            ui_done.set()
 
     ui_call(shutdown)
+    ui_done.wait(1.5)
+    try:
+        if icon is not None:
+            icon.visible = False
+            icon.stop()
+    except Exception:
+        pass
 
 WHEEL_STEP = 5
 WHEEL_DELTA = 120
@@ -4712,6 +4656,7 @@ _LowLevelMouseProc = ctypes.WINFUNCTYPE(wintypes.LPARAM, ctypes.c_int,
 _wheel_tid = None
 _wheel_armed = False
 _wheel_timer_failed = False
+_watcher_hwnd = None
 
 def _wheel_apply(steps):
     if _shutting_down.is_set() or steps == 0:
@@ -4727,7 +4672,7 @@ def _wheel_apply(steps):
 
 def _wheel_thread_main(ready):
     global _wheel_tid, _wheel_armed, _wheel_timer_failed
-    user32 = ctypes.windll.user32
+    user32 = _user32
     user32.SetWindowsHookExW.restype = ctypes.c_void_p
     user32.SetWindowsHookExW.argtypes = [ctypes.c_int, _LowLevelMouseProc,
                                          wintypes.HINSTANCE, wintypes.DWORD]
@@ -4740,9 +4685,9 @@ def _wheel_thread_main(ready):
     user32.SetTimer.restype = ctypes.c_size_t
     user32.SetTimer.argtypes = [wintypes.HWND, ctypes.c_size_t, wintypes.UINT, ctypes.c_void_p]
     user32.KillTimer.argtypes = [wintypes.HWND, ctypes.c_size_t]
-    kernel32 = ctypes.windll.kernel32
+    kernel32 = _kernel32
     kernel32.GetModuleHandleW.restype = wintypes.HMODULE
-    shell32 = ctypes.windll.shell32
+    shell32 = _shell32
     shell32.Shell_NotifyIconGetRect.argtypes = [ctypes.POINTER(_NOTIFYICONIDENTIFIER),
                                                 ctypes.POINTER(wintypes.RECT)]
     try:
@@ -4844,8 +4789,11 @@ def _wheel_thread_main(ready):
                         continue
                 _wheel_armed = True
             elif msg.message == WM_TIMER:
-                if hook is not None and (_shutting_down.is_set() or not cursor_inside()):
-                    disarm()
+                if hook is not None:
+                    if _shutting_down.is_set() or not icon_rect():
+                        disarm()
+                    elif not cursor_inside():
+                        disarm()
             elif msg.message == WM_APP_WHEEL_STEP:
                 steps = ctypes.c_int(msg.wParam & 0xFFFFFFFF).value
                 ui_call(_wheel_apply, steps)
@@ -4867,7 +4815,7 @@ def start_wheel_control(icon):
         if fn == on_notify:
             def notify(wparam, lparam, _orig=fn):
                 if lparam == WM_MOUSEMOVE and not _wheel_armed and _wheel_tid:
-                    ctypes.windll.user32.PostThreadMessageW(_wheel_tid, WM_APP_WHEEL_ARM, 0, 0)
+                    _user32.PostThreadMessageW(_wheel_tid, WM_APP_WHEEL_ARM, 0, 0)
                 return _orig(wparam, lparam)
             handlers[code] = notify
             break
@@ -4875,7 +4823,7 @@ def start_wheel_control(icon):
 def stop_wheel_control():
     if _wheel_tid:
         try:
-            ctypes.windll.user32.PostThreadMessageW(_wheel_tid, WM_QUIT, 0, 0)
+            _user32.PostThreadMessageW(_wheel_tid, WM_QUIT, 0, 0)
         except Exception:
             pass
 
@@ -4885,7 +4833,7 @@ _tray_debug(f"start argv={sys.argv!r}")
 tray_icon_ref = pystray.Icon(
     "Eyedim",
     create_text_icon(current_brightness),
-    f"Eyedim {APP_VERSION} — Brightness: {current_brightness}%",
+    f"Eyedim - Brightness: {current_brightness}%",
     pystray.Menu(
         pystray.MenuItem(lambda item: t("menu_settings"), show_popup, default=True),
         pystray.MenuItem(lambda item: t("menu_panel_test"), show_panel_test),
