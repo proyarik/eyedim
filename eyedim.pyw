@@ -115,7 +115,7 @@ try:
 except Exception:
     pass
 
-APP_VERSION = "v2.3.4"
+APP_VERSION = "v2.3.5"
 DONATE_URL = "https://your-donation-link.com"
 PROJECT_URL = "https://proyarik.github.io/eyedim/"
 
@@ -691,6 +691,9 @@ test_launcher_window = None
 _tray_icon_added = None
 _popup_close_job = None
 _popup_watch_job = None
+_mouse_watch_job = None
+_mouse_watch_armed = False
+_mouse_was_down = False
 _color_focus_job = None
 _popup_opened_at = 0.0
 _last_popup_close_at = 0.0
@@ -2240,11 +2243,83 @@ def _start_popup_watch():
     _cancel_popup_watch()
     _popup_watch_job = root_window.after(200, _popup_watch_check)
 
+def _cancel_mouse_watch():
+    global _mouse_watch_job
+    if _mouse_watch_job is not None:
+        try:
+            root_window.after_cancel(_mouse_watch_job)
+        except Exception:
+            pass
+        _mouse_watch_job = None
+
+def _hwnd_inside(hwnd, top):
+    if not hwnd or not top:
+        return False
+    try:
+        if hwnd == top:
+            return True
+        user32 = ctypes.windll.user32
+        if user32.IsChild(top, hwnd):
+            return True
+        return user32.GetAncestor(hwnd, 2) == top
+    except Exception:
+        return False
+
+def _mouse_watch_check():
+    global _mouse_watch_job, _mouse_watch_armed, _mouse_was_down
+    _mouse_watch_job = None
+    if popup_window is None:
+        return
+    try:
+        import ctypes.wintypes as wt
+        down = bool(ctypes.windll.user32.GetAsyncKeyState(0x01) & 0x8000)
+        if not _mouse_watch_armed:
+            if not down:
+                _mouse_watch_armed = True
+            _mouse_watch_job = root_window.after(70, _mouse_watch_check)
+            return
+        if down and not _mouse_was_down:
+            pt = wt.POINT()
+            ctypes.windll.user32.GetCursorPos(ctypes.byref(pt))
+            hwnd = ctypes.windll.user32.WindowFromPoint(pt)
+            popup_hwnd = _dim_root_hwnd(popup_window) or popup_window.winfo_id()
+            if color_picker_window is not None:
+                color_hwnd = _dim_root_hwnd(color_picker_window) or color_picker_window.winfo_id()
+                if _hwnd_inside(hwnd, color_hwnd):
+                    _mouse_was_down = down
+                    _mouse_watch_job = root_window.after(70, _mouse_watch_check)
+                    return
+                close_color_picker()
+                if _hwnd_inside(hwnd, popup_hwnd):
+                    try:
+                        popup_window.focus_force()
+                    except Exception:
+                        pass
+                    _mouse_was_down = down
+                    _mouse_watch_job = root_window.after(70, _mouse_watch_check)
+                    return
+            if not _hwnd_inside(hwnd, popup_hwnd):
+                close_popup()
+                return
+        _mouse_was_down = down
+    except Exception:
+        pass
+    if popup_window is not None:
+        _mouse_watch_job = root_window.after(70, _mouse_watch_check)
+
+def _start_mouse_watch():
+    global _mouse_watch_job, _mouse_watch_armed, _mouse_was_down
+    _cancel_mouse_watch()
+    _mouse_watch_armed = bool(ctypes.windll.user32.GetAsyncKeyState(0x01) & 0x8000)
+    _mouse_was_down = _mouse_watch_armed
+    _mouse_watch_job = root_window.after(80, _mouse_watch_check)
+
 def close_popup():
     global popup_window, brightness_slider_ref, night_slider_ref, contrast_slider_ref
     global _last_popup_close_at
     _cancel_popup_autoclose()
     _cancel_popup_watch()
+    _cancel_mouse_watch()
     _last_popup_close_at = time.monotonic()
     _hide_tooltip()
     global brightness_label_ref, night_label_ref, contrast_label_ref
@@ -4090,6 +4165,7 @@ def _show_popup_ui():
     _raise_popup_above_dim()
     _fade_in_window(win)
     _start_popup_watch()
+    _start_mouse_watch()
 
 PANEL_TEST_SOLIDS = [(0, 0, 0), (255, 255, 255), (255, 0, 0),
                      (0, 255, 0), (0, 0, 255), (128, 128, 128)]

@@ -26,7 +26,7 @@ Small Windows utility to control display **brightness**, **night light**, **cont
 
 [![Download eyedim.exe](https://img.shields.io/badge/Download-eyedim.exe-brightgreen?style=for-the-badge&logo=windows)](https://github.com/proyarik/eyedim/releases/latest)
 
-Latest version: **v2.3.4** (standalone `.exe` is around ~20 MB because it bundles the Python runtime and required libraries).
+Latest version: **v2.3.5** (standalone `.exe` is around ~20 MB because it bundles the Python runtime and required libraries).
 
 ## Installation
 
