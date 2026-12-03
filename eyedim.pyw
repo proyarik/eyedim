@@ -8,7 +8,18 @@ def _tray_debug(text):
         for folder in folders:
             try:
                 os.makedirs(folder, exist_ok=True)
-                with open(os.path.join(folder, "tray.log"), "a", encoding="utf-8") as f:
+                path = os.path.join(folder, "tray.log")
+                try:
+                    if os.path.getsize(path) > 512 * 1024:
+                        old = path + ".1"
+                        try:
+                            os.remove(old)
+                        except FileNotFoundError:
+                            pass
+                        os.replace(path, old)
+                except OSError:
+                    pass
+                with open(path, "a", encoding="utf-8") as f:
                     f.write(line)
             except Exception:
                 pass
@@ -107,6 +118,45 @@ def _enable_process_dpi_awareness():
 
 _enable_process_dpi_awareness()
 
+# --- WINAPI PROTOTYPES (64-bit safe) ---
+def _init_winapi():
+    try:
+        user32 = ctypes.windll.user32
+        gdi32 = ctypes.windll.gdi32
+
+        user32.GetDC.argtypes = [wintypes.HWND]
+        user32.GetDC.restype = wintypes.HDC
+        user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+        user32.ReleaseDC.restype = ctypes.c_int
+        user32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+        user32.GetCursorPos.restype = wintypes.BOOL
+
+        gdi32.GetPixel.argtypes = [wintypes.HDC, ctypes.c_int, ctypes.c_int]
+        gdi32.GetPixel.restype = wintypes.DWORD
+        gdi32.SetDeviceGammaRamp.argtypes = [
+            wintypes.HDC, ctypes.POINTER(ctypes.c_ushort)]
+        gdi32.SetDeviceGammaRamp.restype = wintypes.BOOL
+
+        user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.GetWindowLongW.restype = ctypes.c_long
+        user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
+        user32.SetWindowLongW.restype = ctypes.c_long
+        user32.SetWindowPos.argtypes = [
+            wintypes.HWND, wintypes.HWND,
+            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+            wintypes.UINT]
+        user32.SetWindowPos.restype = wintypes.BOOL
+
+        user32.SetTimer.argtypes = [
+            wintypes.HWND, ctypes.c_size_t, wintypes.UINT, ctypes.c_void_p]
+        user32.SetTimer.restype = ctypes.c_size_t
+        user32.KillTimer.argtypes = [wintypes.HWND, ctypes.c_size_t]
+        user32.KillTimer.restype = wintypes.BOOL
+    except Exception:
+        pass
+
+_init_winapi()
+
 try:
     ctypes.windll.user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
     ctypes.windll.user32.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
@@ -115,7 +165,7 @@ try:
 except Exception:
     pass
 
-APP_VERSION = "v2.3.6"
+APP_VERSION = "v2.3.7"
 DONATE_URL = "https://your-donation-link.com"
 PROJECT_URL = "https://proyarik.github.io/eyedim/"
 
@@ -411,6 +461,8 @@ def _sanitize_history(raw_list, current_col):
 CONFIG_DIR = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "Eyedim")
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
 _config_lock = threading.Lock()
+_monitor_lock = threading.RLock()
+_display_io_lock = threading.Lock()
 _exiting = False
 
 def _clamp(v, default):
@@ -424,7 +476,10 @@ def load_config():
         with open(CONFIG_PATH, "r", encoding="utf-8-sig") as f:
             data = json.load(f)
         return data if isinstance(data, dict) else None
-    except Exception:
+    except FileNotFoundError:
+        return None
+    except Exception as exc:
+        _tray_debug(f"load_config failed: {exc!r}")
         return None
 
 def detect_system_language():
@@ -510,19 +565,68 @@ def _assign_sbc_indices(monitors):
         infos = sbc.list_monitors_info()
     except Exception:
         infos = []
+    if not isinstance(infos, list):
+        infos = []
+    used = set()
     for m in monitors:
-        m["sbc_index"] = m["index"]
+        iface = str(m.get("iface") or "")
+        device = str(m.get("device") or "")
+        haystack = iface + " " + device
+        serial_matches = []
         for info in infos:
-            uid = str(info.get("serial") or "")
-            if uid and uid in m.get("iface", ""):
+            try:
+                index = int(info.get("index"))
+            except Exception:
+                continue
+            serial = str(info.get("serial") or "").strip()
+            uid = str(info.get("uid") or "").strip()
+            if (serial and serial in haystack) or (
+                    uid and (("UID" + uid) in haystack)):
+                serial_matches.append((index, info))
+        candidates = {}
+        for index, info in serial_matches:
+            candidates[index] = info
+        if not candidates:
+            for info in infos:
                 try:
-                    m["sbc_index"] = int(info.get("index"))
+                    index = int(info.get("index"))
                 except Exception:
-                    pass
+                    continue
                 name = (info.get("name") or "").strip()
-                if name and name != "Generic PnP Monitor":
-                    m["name"] = name
-                break
+                model = (info.get("model") or "").strip()
+                if not name:
+                    continue
+                name_ok = (name == m.get("name")
+                           or (model and (model in m.get("name", "")
+                                          or model.lower() in haystack.lower())))
+                if not name_ok:
+                    continue
+                candidates[index] = info
+        if len(candidates) == 1:
+            index, info = next(iter(candidates.items()))
+            m["sbc_index"] = index
+            used.add(index)
+            name = (info.get("name") or "").strip()
+            if name and name != "Generic PnP Monitor":
+                m["name"] = name
+        elif len(candidates) > 1:
+            m["sbc_index"] = None
+            _tray_debug(f"sbc: ambiguous mapping for {m.get('name')} ({len(candidates)} candidates)")
+        elif len(monitors) == 1 and len(infos) == 1:
+            try:
+                m["sbc_index"] = int(infos[0].get("index"))
+                used.add(m["sbc_index"])
+            except Exception:
+                m["sbc_index"] = None
+        else:
+            m["sbc_index"] = None
+            _tray_debug(f"sbc: no reliable mapping for {m.get('name')!r} iface={iface!r}")
+
+def _sbc_index(m):
+    if not m:
+        return None
+    index = m.get("sbc_index")
+    return index if isinstance(index, int) and index >= 0 else None
 
 _cfg = load_config()
 _first_run = _cfg is None
@@ -619,15 +723,15 @@ if not _need_orig and isinstance(_orig, dict):
             original_brightness[_m["key"]] = None
 elif not _need_orig and isinstance(_orig, list):
     for _m in MONITORS:
-        idx = _m.get("sbc_index", _m["index"])
-        val = _orig[idx] if 0 <= idx < len(_orig) else None
+        idx = _sbc_index(_m)
+        val = _orig[idx] if idx is not None and idx < len(_orig) else None
         original_brightness[_m["key"]] = _valid_original_brightness(val)
 else:
     _raw = read_all_brightness()
     for _m in MONITORS:
-        idx = _m.get("sbc_index", _m["index"])
+        idx = _sbc_index(_m)
         original_brightness[_m["key"]] = _valid_original_brightness(
-            _raw[idx] if 0 <= idx < len(_raw) else None)
+            _raw[idx] if idx is not None and idx < len(_raw) else None)
 
 _reapply_timer = None
 mode_btn_redraw_ref = None
@@ -638,14 +742,20 @@ _picking_color = False
 def save_config(clean_exit=False):
     if _exiting and not clean_exit:
         return
+    with _monitor_lock:
+        monitor_values_snapshot = {key: list(vals) for key, vals in monitor_values.items()}
+        monitor_by_key_snapshot = dict(MONITOR_BY_KEY)
+        dim_values_snapshot = dict(dim_values)
+        original_snapshot = dict(original_brightness)
     data = {
         "mode": "default" if preset_active else "user",
         "target": target,
         "all": list(all_values),
         "user": list(all_values),
         "monitors": {
-            key: {"name": MONITOR_BY_KEY.get(key, {}).get("name", ""), "values": list(vals)}
-            for key, vals in monitor_values.items()
+            key: {"name": monitor_by_key_snapshot.get(key, {}).get("name", ""),
+                  "values": list(vals)}
+            for key, vals in monitor_values_snapshot.items()
         },
         "lang": LANG,
         "theme": THEME,
@@ -653,19 +763,26 @@ def save_config(clean_exit=False):
         "color_history": color_history,
         "show_contrast": show_contrast,
         "dim_all": int(dim_all),
-        "dim_monitors": {key: int(val) for key, val in dim_values.items()},
-        "original_brightness": dict(original_brightness),
+        "dim_monitors": {key: int(val) for key, val in dim_values_snapshot.items()},
+        "original_brightness": original_snapshot,
         "clean_exit": clean_exit,
     }
-    try:
-        with _config_lock:
-            os.makedirs(CONFIG_DIR, exist_ok=True)
-            tmp = CONFIG_PATH + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2)
-            os.replace(tmp, CONFIG_PATH)
-    except Exception:
-        pass
+    last_error = None
+    for attempt in range(2):
+        try:
+            with _config_lock:
+                os.makedirs(CONFIG_DIR, exist_ok=True)
+                tmp = CONFIG_PATH + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(data, f, indent=2)
+                os.replace(tmp, CONFIG_PATH)
+            return True
+        except Exception as exc:
+            last_error = exc
+            if attempt == 0:
+                time.sleep(0.1)
+    _tray_debug(f"save_config failed: {last_error!r}")
+    return False
 
 SAVE_DELAY = 0.5
 _save_requested = threading.Event()
@@ -713,9 +830,10 @@ app_name = "Eyedim"
 
 root_window = None
 _root_ready = threading.Event()
+_root_error = None
 
 def tk_thread_main():
-    global root_window
+    global root_window, _root_error
     try:
         ctypes.windll.user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
         ctypes.windll.user32.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
@@ -724,15 +842,19 @@ def tk_thread_main():
     except Exception:
         pass
 
-    root_window = tk.Tk()
-    root_window.withdraw()
     try:
-        root_window.iconbitmap(_resource_path("icon.ico"))
-    except Exception:
-        pass
-    _apply_tk_theme_options()
+        root = tk.Tk()
+        root_window = root
+        root.withdraw()
+        try:
+            root.iconbitmap(_resource_path("icon.ico"))
+        except Exception:
+            pass
+        try:
+            _apply_tk_theme_options()
+        except Exception as exc:
+            _tray_debug(f"tk theme options failed: {exc}")
 
-    try:
         for name in ("TkDefaultFont", "TkTextFont", "TkMenuFont", "TkHeadingFont",
                      "TkCaptionFont", "TkSmallCaptionFont", "TkIconFont", "TkTooltipFont"):
             try:
@@ -740,14 +862,34 @@ def tk_thread_main():
                 f.configure(family="Segoe UI", size=9)
             except Exception:
                 pass
-    except Exception:
-        pass
+    except Exception as exc:
+        _root_error = exc
+        root_window = None
+        try:
+            if 'root' in locals() and root is not None:
+                root.destroy()
+        except Exception:
+            pass
+    finally:
+        _root_ready.set()
 
-    _root_ready.set()
-    root_window.mainloop()
+    if root_window is not None:
+        try:
+            root_window.mainloop()
+        except Exception as exc:
+            _tray_debug(f"tk mainloop failed: {exc}")
 
 threading.Thread(target=tk_thread_main, daemon=True).start()
-_root_ready.wait()
+if not _root_ready.wait(10) or root_window is None:
+    message = (f"Eyedim could not initialize the interface.\n\n{_root_error}"
+               if _root_error is not None else
+               "Eyedim could not initialize the interface (timeout).")
+    _tray_debug(message)
+    try:
+        ctypes.windll.user32.MessageBoxW(0, message, "Eyedim", 0x10)
+    except Exception:
+        pass
+    sys.exit(1)
 
 def ui_call(fn, *args, **kwargs):
     if root_window is None:
@@ -1108,21 +1250,54 @@ def build_gamma_ramp(nl, c):
 
 def apply_gamma_values(values):
     """values: {monitor_key: (night_light, contrast)}"""
-    for m in MONITORS:
+    with _monitor_lock:
+        monitors_snapshot = list(MONITORS)
+    for m in monitors_snapshot:
         pair = values.get(m["key"])
         if pair is None:
             continue
+        hdc = None
         try:
-            hdc = win32gui.CreateDC(m["device"], m["device"], None)
-            if not hdc:
-                continue
             try:
-                ctypes.windll.gdi32.SetDeviceGammaRamp(
-                    hdc, build_gamma_ramp(int(round(pair[0])), int(round(pair[1]))))
-            finally:
-                win32gui.DeleteDC(hdc)
-        except Exception:
-            pass
+                hdc = win32gui.CreateDC("DISPLAY", m["device"], None)
+            except Exception:
+                hdc = None
+            if not hdc:
+                # Compatibility fallback for systems/drivers where only the
+                # legacy call form returns a usable display DC.
+                try:
+                    hdc = win32gui.CreateDC(m["device"], m["device"], None)
+                except Exception:
+                    hdc = None
+            if not hdc:
+                _gamma_fail_once(m["key"], "CreateDC returned NULL")
+                continue
+            ramp_bytes = build_gamma_ramp(int(round(pair[0])), int(round(pair[1])))
+            ramp = (ctypes.c_ushort * 768).from_buffer_copy(ramp_bytes)
+            if not ctypes.windll.gdi32.SetDeviceGammaRamp(int(hdc), ramp):
+                _gamma_fail_once(
+                    m["key"],
+                    "SetDeviceGammaRamp failed err="
+                    f"{ctypes.windll.kernel32.GetLastError()}")
+        except Exception as exc:
+            _gamma_fail_once(m["key"], f"gamma error: {exc}")
+        finally:
+            if hdc:
+                try:
+                    win32gui.DeleteDC(hdc)
+                except Exception:
+                    pass
+
+_gamma_logged = set()
+
+def _gamma_fail_once(key, message):
+    if key in _gamma_logged:
+        return
+    _gamma_logged.add(key)
+    try:
+        _tray_debug(f"gamma {key}: {message}")
+    except Exception:
+        pass
 
 def apply_gamma_direct(nl, c):
     apply_gamma_values({key: (nl, c) for key in monitor_values})
@@ -1316,7 +1491,9 @@ def _open_vcp_writers(on_fail):
         dxva2.SetVCPFeature.argtypes = (wintypes.HANDLE, wintypes.BYTE, wintypes.DWORD)
         dxva2.DestroyPhysicalMonitor.argtypes = (wintypes.HANDLE,)
         mapping = []
-        for m in MONITORS:
+        with _monitor_lock:
+            monitors_snapshot = list(MONITORS)
+        for m in monitors_snapshot:
             hmon = wintypes.HMONITOR(m.get("hmon"))
             count = wintypes.DWORD()
             if not m.get("hmon") or not dxva2.GetNumberOfPhysicalMonitorsFromHMONITOR(
@@ -1329,7 +1506,7 @@ def _open_vcp_writers(on_fail):
                 raise OSError("GetPhysicalMonitorsFromHMONITOR failed")
             handles.append(arr[0].handle)
             mapping.append((m["key"], arr[0].handle))
-        if len(mapping) != len(MONITORS):
+        if len(mapping) != len(monitors_snapshot):
             raise OSError("monitor count mismatch")
         return {key: _VcpWriter(handle, on_fail) for key, handle in mapping}
     except Exception:
@@ -1356,11 +1533,16 @@ _brightness_force = True
 desired_values = {key: vals[0] for key, vals in monitor_values.items()}
 
 def sync_desired_values():
-    for key in list(desired_values):
-        if key not in monitor_values:
-            desired_values.pop(key, None)
-    for key in monitor_values:
-        desired_values[key] = monitor_values[key][0]
+    with _monitor_lock:
+        for key in list(desired_values):
+            if key not in monitor_values:
+                desired_values.pop(key, None)
+        for key in monitor_values:
+            desired_values[key] = monitor_values[key][0]
+
+def _desired_snapshot():
+    with _monitor_lock:
+        return (dict(desired_values), dict(MONITOR_BY_KEY))
 
 def brightness_worker():
     global _vcp_failures, _brightness_force
@@ -1390,12 +1572,16 @@ def brightness_worker():
         _close_vcp_writers(writers)
         writers = None
         sync_desired_values()
-        for key, val in list(desired_values.items()):
-            m = MONITOR_BY_KEY.get(key)
-            if not m:
+        with _monitor_lock:
+            items = [(key, val, _sbc_index(MONITOR_BY_KEY.get(key)))
+                     for key, val in desired_values.items()
+                     if MONITOR_BY_KEY.get(key) is not None]
+        for key, val, idx in items:
+            if idx is None:
                 continue
             try:
-                sbc.set_brightness(int(val), display=m.get("sbc_index", m["index"]))
+                with _display_io_lock:
+                    sbc.set_brightness(int(val), display=idx)
             except Exception:
                 schedule_retry()
                 return False
@@ -1423,7 +1609,8 @@ def brightness_worker():
                 _brightness_force = True
                 continue
 
-            active = [key for key, val in desired_values.items()
+            desired_snapshot, monitor_snapshot = _desired_snapshot()
+            active = [key for key, val in desired_snapshot.items()
                       if key not in last or abs(pos.get(key, -1.0) - val) > 0.001]
             if not writers and not active:
                 brightness_dirty.wait(0.25)
@@ -1435,8 +1622,8 @@ def brightness_worker():
             last_time = now
             w = BRIGHTNESS_SPRING_DDC if writers else BRIGHTNESS_SPRING_FAST
             broken = False
-            for key in list(desired_values):
-                target_val = float(desired_values[key])
+            for key in list(desired_snapshot):
+                target_val = float(desired_snapshot[key])
                 p = pos.get(key, float(last.get(key, target_val)))
                 v = vel.get(key, 0.0)
                 if abs(p - target_val) <= 1.0 and abs(v) <= 3.0:
@@ -1453,13 +1640,17 @@ def brightness_worker():
                 val = max(0, min(100, int(round(p))))
                 if val == last.get(key):
                     continue
-                m = MONITOR_BY_KEY.get(key)
+                m = monitor_snapshot.get(key)
                 if writers and key in writers:
                     writers[key].post(val)
                     last[key] = val
                 elif m:
+                    idx = _sbc_index(m)
+                    if idx is None:
+                        continue
                     try:
-                        sbc.set_brightness(val, display=m.get("sbc_index", m["index"]))
+                        with _display_io_lock:
+                            sbc.set_brightness(val, display=idx)
                         last[key] = val
                         fail_streak = 0
                         schedule_gamma_restore(GAMMA_RESTORE_DELAY)
@@ -1489,31 +1680,50 @@ def enqueue_brightness(value=None, force=False):
         sync_desired_values()
     else:
         val = max(0, min(100, int(round(value))))
-        for key in desired_values:
-            desired_values[key] = val
+        with _monitor_lock:
+            for key in desired_values:
+                desired_values[key] = val
     if force:
         _brightness_force = True
     brightness_dirty.set()
 
 def restore_original_brightness(timeout=3.0):
-    vals = dict(original_brightness)
+    with _monitor_lock:
+        vals = dict(original_brightness)
     if not vals:
+        return
+    try:
+        live_keys = {m["key"] for m in enumerate_monitors()}
+    except Exception:
+        live_keys = set()
+    if not live_keys:
+        _tray_debug("restore: no live monitors; skipping brightness restore")
         return
 
     def work():
         for key, v in vals.items():
             if v is None or v <= 0 or v > 100:
                 continue
-            m = MONITOR_BY_KEY.get(key)
-            idx = m.get("sbc_index", m["index"]) if m else 0
+            if key not in live_keys:
+                _tray_debug(f"restore: skip disconnected monitor {key}")
+                continue
+            with _monitor_lock:
+                m = MONITOR_BY_KEY.get(key)
+                idx = _sbc_index(m)
+            if idx is None:
+                _tray_debug(f"restore: skip missing/ambiguous monitor {key}")
+                continue
             try:
-                sbc.set_brightness(int(v), display=idx)
+                with _display_io_lock:
+                    sbc.set_brightness(int(v), display=idx)
             except Exception:
-                pass
+                _tray_debug(f"restore: set_brightness failed for {key} idx={idx}")
 
     th = threading.Thread(target=work, daemon=True)
     th.start()
     th.join(timeout)
+    if th.is_alive():
+        _tray_debug("restore: timeout waiting for brightness restore")
 
 REAPPLY_DELAYS = (1.5, 5.0)
 _monitors_dirty = threading.Event()
@@ -1527,37 +1737,46 @@ def refresh_monitors():
     if not new:
         return
     _assign_sbc_indices(new)
-    old = dict(monitor_values)
-    old_dims = dict(dim_values)
+    with _monitor_lock:
+        old = dict(monitor_values)
+        old_dims = dict(dim_values)
     fresh = {}
+    new_originals = {}
     for m in new:
         fresh[m["key"]] = list(old.get(m["key"], all_values))
-        if m["key"] not in original_brightness:
-            try:
-                got = sbc.get_brightness(display=m.get("sbc_index", m["index"]))
-                original_brightness[m["key"]] = _valid_original_brightness(
-                    got[0] if got else None)
-            except Exception:
-                original_brightness[m["key"]] = None
-    MONITORS = new
-    MONITOR_BY_KEY = {m["key"]: m for m in new}
-    monitor_values = fresh
-    dim_values = {key: old_dims.get(key, 0) for key in monitor_values}
-    target_lost = target != "all" and target not in monitor_values
-    if target_lost:
-        target = "all"
+        if (m["key"] not in original_brightness
+                or original_brightness.get(m["key"]) is None):
+            idx = _sbc_index(m)
+            if idx is None:
+                new_originals[m["key"]] = None
+            else:
+                try:
+                    got = sbc.get_brightness(display=idx)
+                    new_originals[m["key"]] = _valid_original_brightness(
+                        got[0] if got else None)
+                except Exception:
+                    new_originals[m["key"]] = None
+    with _monitor_lock:
+        original_brightness.update(new_originals)
+        MONITORS = new
+        MONITOR_BY_KEY = {m["key"]: m for m in new}
+        monitor_values = fresh
+        dim_values = {key: old_dims.get(key, 0) for key in monitor_values}
+        target_lost = target != "all" and target not in monitor_values
+        if target_lost:
+            target = "all"
         current_brightness, current_night_light, current_contrast = target_values()
         current_dim = target_dim()
-    for key in list(desired_values):
-        if key not in monitor_values:
-            desired_values.pop(key, None)
-    for key in monitor_values:
-        desired_values.setdefault(key, monitor_values[key][0])
+        for key in list(desired_values):
+            if key not in monitor_values:
+                desired_values.pop(key, None)
+        for key in monitor_values:
+            desired_values.setdefault(key, monitor_values[key][0])
     ui_call(_rebuild_dim_overlays)
     if _popup_refresh_ref:
         ui_call(_popup_refresh_ref)
-        if target_lost:
-            ui_call(update_popup_labels_and_sliders)
+        ui_call(update_popup_labels_and_sliders)
+    ui_call(update_tray_icon)
 
 def reapply_all():
     if _shutting_down.is_set():
@@ -1709,12 +1928,13 @@ def _commit_user_mode():
     schedule_save()
 
 def _write_target_value(pos, val):
-    if target == "all":
-        all_values[pos] = val
-        for vals in monitor_values.values():
-            vals[pos] = val
-    else:
-        monitor_values[target][pos] = val
+    with _monitor_lock:
+        if target == "all":
+            all_values[pos] = val
+            for vals in monitor_values.values():
+                vals[pos] = val
+        else:
+            monitor_values[target][pos] = val
 
 def set_brightness(val, send_system=True):
     global current_brightness
@@ -3040,14 +3260,18 @@ def _show_about_ui():
 
     tk.Label(frame, text=t("about_license"), font=("Segoe UI", 7), fg=MUTED_COLOR,
              bg=PANEL_BG, justify="left").pack(anchor="w", pady=(0, 6))
-    tk.Label(frame, text=t("about_support"), font=("Segoe UI", 8, "bold"),
-             bg=PANEL_BG).pack(anchor="w", pady=(2, 2))
-
-    qr_lbl = tk.Label(frame, text="...", font=("Segoe UI", 7), fg=MUTED_COLOR, bg=PANEL_BG)
-    qr_lbl.pack()
+    donate_enabled = (DONATE_URL.startswith("http")
+                      and "your-donation-link" not in DONATE_URL)
+    qr_lbl = None
+    if donate_enabled:
+        tk.Label(frame, text=t("about_support"), font=("Segoe UI", 8, "bold"),
+                 bg=PANEL_BG).pack(anchor="w", pady=(2, 2))
+        qr_lbl = tk.Label(frame, text="...", font=("Segoe UI", 7),
+                          fg=MUTED_COLOR, bg=PANEL_BG)
+        qr_lbl.pack()
 
     def show_qr(data):
-        if about_window is not win:
+        if about_window is not win or qr_lbl is None:
             return
         try:
             from PIL import ImageTk
@@ -3065,15 +3289,17 @@ def _show_about_ui():
             with urllib.request.urlopen(qr_url, timeout=5) as response:
                 _qr_cache = response.read()
         except Exception:
-            ui_call(lambda: about_window is win and
-                    qr_lbl.config(text="[QR Code Loading Error]", fg="red"))
+            if qr_lbl is not None:
+                ui_call(lambda: about_window is win and
+                        qr_lbl.config(text="[QR Code Loading Error]", fg="red"))
             return
         ui_call(show_qr, _qr_cache)
 
-    if _qr_cache:
-        show_qr(_qr_cache)
-    else:
-        threading.Thread(target=fetch_qr, daemon=True).start()
+    if donate_enabled:
+        if _qr_cache:
+            show_qr(_qr_cache)
+        else:
+            threading.Thread(target=fetch_qr, daemon=True).start()
 
     def on_close():
         global about_window
@@ -4393,14 +4619,17 @@ def quit_app(icon, item):
     _exiting = True
     _shutting_down.set()
     try:
-        icon.visible = False
+        if icon is not None:
+            icon.visible = False
     except Exception:
         pass
     if _reapply_timer:
         _reapply_timer.cancel()
     stop_wheel_control()
     brightness_dirty.set()
-    brightness_thread.join(1.0)
+    brightness_thread.join(3.0)
+    if brightness_thread.is_alive():
+        _tray_debug("quit: brightness worker did not stop in time")
 
     request_gamma_update(0, 50, instant=True, all_monitors=True)
     apply_gamma_direct(0, 50)
@@ -4423,7 +4652,11 @@ def quit_app(icon, item):
             root_window.destroy()
         except Exception:
             pass
-        icon.stop()
+        try:
+            if icon is not None:
+                icon.stop()
+        except Exception:
+            pass
 
     ui_call(shutdown)
 
@@ -4577,6 +4810,10 @@ def _wheel_thread_main(ready):
                         continue
                 if not timer:
                     timer = user32.SetTimer(None, 0, WHEEL_POLL_MS, None)
+                    if not timer:
+                        _tray_debug("wheel: SetTimer failed; disarming")
+                        disarm()
+                        continue
                 _wheel_armed = True
             elif msg.message == WM_TIMER:
                 if hook is not None and (_shutting_down.is_set() or not cursor_inside()):
