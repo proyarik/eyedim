@@ -242,7 +242,7 @@ try:
 except Exception:
     pass
 
-APP_VERSION = "v2.3.16"
+APP_VERSION = "v2.3.17"
 DONATE_URL = "https://your-donation-link.com"
 PROJECT_URL = "https://proyarik.github.io/eyedim/"
 
@@ -4849,12 +4849,19 @@ def _popup_screen_position(pw, ph):
             y = ib + 8
         else:
             y = it - ph - 8 if space_above >= space_below else ib + 8
-        x = ir - pw
+        # Keep the popup in the taskbar corner, not under the tray icon's
+        # horizontal position (the notification area may be far from the edge).
+        gap_left = il - wl
+        gap_right = wr - ir
+        if gap_left < gap_right and gap_left < int(80 * _ui_scale()):
+            x = wl + 8
+        else:
+            x = wr - pw - 8
         x = max(wl + 6, min(wr - pw - 6, x))
         y = max(wt + 6, min(wb - ph - 6, y))
         return int(x), int(y)
     wl, wt, wr, wb = _active_monitor_work_area()
-    return (int(max(wl + 6, wr - pw - int(20 * _ui_scale()))),
+    return (int(max(wl + 6, wr - pw - int(10 * _ui_scale()))),
             int(max(wt + 6, wb - ph - int(60 * _ui_scale()))))
 
 _LowLevelMouseProc = ctypes.WINFUNCTYPE(wintypes.LPARAM, ctypes.c_int,
