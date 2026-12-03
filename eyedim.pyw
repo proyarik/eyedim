@@ -634,43 +634,27 @@ all_values = state.all_values
 monitor_values = {
     key: m.values for key, m in state.monitors.items()}
 dim_values = DimMap(state)
-target = state.target
 original_brightness = OriginalMap(state)
 last_applied_brightness = LastAppliedMap(state)
 preset_active = state.preset_active
 preset_snapshot = None
 del _raw_now, _raw_brightness_for
 
-def target_values():
-    if target == "all":
-        if not monitor_values:
-            return all_values
-        return [max(vals[i] for vals in monitor_values.values()) for i in range(3)]
-    return monitor_values[target]
-
 def values_are_mixed(pos):
-    if target != "all" or len(monitor_values) < 2:
+    if state.target != "all" or len(monitor_values) < 2:
         return False
     return len({vals[pos] for vals in monitor_values.values()}) > 1
 
 def dim_is_mixed():
-    if target != "all" or len(dim_values) < 2:
+    if state.target != "all" or len(dim_values) < 2:
         return False
     return len(set(dim_values.values())) > 1
 
-def target_dim():
-    if target == "all":
-        return max(dim_values.values()) if dim_values else 0
-    return dim_values.get(target, 0)
-
 def effective_contrast():
-    return current_contrast if state.show_contrast else 50
+    return state.selection().contrast if state.show_contrast else 50
 
 def popup_height():
     return POPUP_H + HEADER_H + (24 if state.show_contrast else 0)
-
-current_brightness, current_night_light, current_contrast = target_values()
-current_dim = target_dim()
 
 _reapply_timer = None
 _watcher_hwnd = None
@@ -691,7 +675,7 @@ def save_config(clean_exit=False):
         dim_values_snapshot = dict(dim_values)
         original_snapshot = dict(original_brightness)
         last_applied_snapshot = dict(last_applied_brightness)
-        target_snapshot = target
+        target_snapshot = state.target
         all_snapshot = list(all_values)
         dim_all_snapshot = int(state.dim_all)
         preset_active_snapshot = bool(preset_active)
@@ -1107,13 +1091,14 @@ def update_tray_icon():
     global _tray_last_icon_key, _tray_last_title
     if not tray_icon_ref:
         return
-    icon_key = (current_brightness, accent_color)
+    sel = state.selection()
+    icon_key = (sel.brightness, accent_color)
     if icon_key != _tray_last_icon_key:
-        tray_icon_ref.icon = create_text_icon(current_brightness)
+        tray_icon_ref.icon = create_text_icon(sel.brightness)
         _tray_last_icon_key = icon_key
-    b_val = current_brightness
-    nl_val = current_night_light
-    c_val = current_contrast
+    b_val = sel.brightness
+    nl_val = sel.night_light
+    c_val = sel.contrast
     if values_are_mixed(0):
         b_val = f"≈{b_val}"
     if values_are_mixed(1):
@@ -1124,12 +1109,12 @@ def update_tray_icon():
         title = TRANSLATIONS[LANG]["tooltip_format"].format(b_val, nl_val, c_val)
     else:
         title = TRANSLATIONS[LANG]["tooltip_format_short"].format(b_val, nl_val)
-    if target != "all":
-        name = (MONITOR_BY_KEY.get(target) or {}).get("name") or ""
+    if state.target != "all":
+        name = (MONITOR_BY_KEY.get(state.target) or {}).get("name") or ""
         if name:
             title = f"{name} · {title}"
-    if current_dim > 0:
-        d_val = f"≈{current_dim}" if dim_is_mixed() else f"{current_dim}"
+    if sel.dim > 0:
+        d_val = f"≈{sel.dim}" if dim_is_mixed() else f"{sel.dim}"
         title = f"{title} | {t('dim')}: {d_val}%"
     if title != _tray_last_title:
         tray_icon_ref.title = title
@@ -1173,32 +1158,33 @@ def update_popup_labels_and_sliders():
     global brightness_slider_ref, night_slider_ref, contrast_slider_ref
     global brightness_label_ref, night_label_ref, contrast_label_ref
     global dim_slider_ref, dim_label_ref
+    sel = state.selection()
     if brightness_slider_ref:
-        brightness_slider_ref.set(current_brightness, update_command=False)
+        brightness_slider_ref.set(sel.brightness, update_command=False)
     if night_slider_ref:
-        night_slider_ref.set(current_night_light, update_command=False)
+        night_slider_ref.set(sel.night_light, update_command=False)
     if contrast_slider_ref:
-        contrast_slider_ref.set(current_contrast, update_command=False)
+        contrast_slider_ref.set(sel.contrast, update_command=False)
     if dim_slider_ref:
-        dim_slider_ref.set(current_dim, update_command=False)
+        dim_slider_ref.set(sel.dim, update_command=False)
 
     if brightness_label_ref:
-        text = f"{current_brightness}"
+        text = f"{sel.brightness}"
         if values_are_mixed(0):
             text = "≈" + text
         brightness_label_ref.config(text=text)
     if night_label_ref:
-        text = f"{current_night_light}"
+        text = f"{sel.night_light}"
         if values_are_mixed(1):
             text = "≈" + text
         night_label_ref.config(text=text)
     if contrast_label_ref:
-        text = f"{current_contrast}"
+        text = f"{sel.contrast}"
         if values_are_mixed(2):
             text = "≈" + text
         contrast_label_ref.config(text=text)
     if dim_label_ref:
-        text = f"{current_dim}"
+        text = f"{sel.dim}"
         if dim_is_mixed():
             text = "≈" + text
         dim_label_ref.config(text=text)
@@ -1282,7 +1268,7 @@ def request_gamma_update(nl=None, c=None, instant=False, all_monitors=False):
     # Every monitor keeps its own night light/contrast pair; nl/c are
     # overrides for the targeted monitors only.
     desired_pairs = gamma_pairs_for_monitors(
-        monitor_items, target, state.show_contrast,
+        monitor_items, state.target, state.show_contrast,
         nl=nl, c=c, all_monitors=all_monitors)
     with gamma_lock:
         for key, desired in desired_pairs.items():
@@ -1742,8 +1728,7 @@ _popup_refresh_ref = None
 _popup_icons_ref = None
 
 def refresh_monitors():
-    global MONITORS, MONITOR_BY_KEY, target, monitor_values, dim_values
-    global current_brightness, current_night_light, current_contrast, current_dim
+    global MONITORS, MONITOR_BY_KEY, monitor_values, dim_values
     global original_brightness, _brightness_force, _state_revision
     enum = enumerate_monitor_snapshot(logger=_tray_debug)
     if not enum.monitors:
@@ -1759,7 +1744,7 @@ def refresh_monitors():
                 )
                 for key, vals in monitor_values.items()
             },
-            target=target,
+            target=state.target,
             all_values=tuple(all_values),
             originals=dict(original_brightness),
         )
@@ -1818,9 +1803,6 @@ def refresh_monitors():
                 if key not in new_state_monitors}
             monitor_values = new_monitor_values
             dim_values = DimMap(state)
-            target = outcome.target
-            current_brightness, current_night_light, current_contrast = target_values()
-            current_dim = target_dim()
             for key in list(desired_values):
                 if key not in monitor_values:
                     desired_values.pop(key, None)
@@ -2026,13 +2008,13 @@ def _commit_user_mode():
     global preset_active, preset_snapshot, _state_revision
     with _monitor_lock:
         if preset_snapshot:
-            if target != "all":
+            if state.target != "all":
                 for key, vals in preset_snapshot["monitors"].items():
-                    if key != target and key in monitor_values:
+                    if key != state.target and key in monitor_values:
                         monitor_values[key][:] = vals
                 all_values[:] = preset_snapshot["all"]
                 for key, val in preset_snapshot.get("dim_monitors", {}).items():
-                    if key != target and key in dim_values:
+                    if key != state.target and key in dim_values:
                         dim_values[key] = val
                 state.dim_all = preset_snapshot.get(
                     "dim_all", state.dim_all)
@@ -2044,18 +2026,17 @@ def _commit_user_mode():
 def _write_target_value(pos, val):
     global _state_revision
     with _monitor_lock:
-        if target == "all":
+        if state.target == "all":
             all_values[pos] = val
             for vals in monitor_values.values():
                 vals[pos] = val
         else:
-            monitor_values[target][pos] = val
+            monitor_values[state.target][pos] = val
         _state_revision += 1
 
 def set_brightness(val, send_system=True):
-    global current_brightness
-    current_brightness = max(0, min(100, int(val)))
-    _write_target_value(0, current_brightness)
+    val = max(0, min(100, int(val)))
+    _write_target_value(0, val)
     if send_system:
         enqueue_brightness()
     _commit_user_mode()
@@ -2063,18 +2044,16 @@ def set_brightness(val, send_system=True):
     update_popup_labels_and_sliders()
 
 def set_night_light(val):
-    global current_night_light
-    current_night_light = max(0, min(100, int(val)))
-    _write_target_value(1, current_night_light)
-    request_gamma_update(nl=current_night_light)
+    val = max(0, min(100, int(val)))
+    _write_target_value(1, val)
+    request_gamma_update(nl=val)
     _commit_user_mode()
     update_tray_icon()
     update_popup_labels_and_sliders()
 
 def set_contrast(val):
-    global current_contrast
-    current_contrast = max(0, min(100, int(val)))
-    _write_target_value(2, current_contrast)
+    val = max(0, min(100, int(val)))
+    _write_target_value(2, val)
     request_gamma_update(c=effective_contrast())
     _commit_user_mode()
     update_tray_icon()
@@ -2082,10 +2061,10 @@ def set_contrast(val):
 
 def toggle_preset():
     global preset_active, preset_snapshot, _state_revision
-    global current_brightness, current_night_light, current_contrast, current_dim
 
     with _monitor_lock:
-        keys = list(monitor_values) if target == "all" else [target]
+        keys = (list(monitor_values) if state.target == "all"
+                else [state.target])
         if preset_snapshot is not None:
             all_values[:] = preset_snapshot["all"]
             for key, vals in preset_snapshot["monitors"].items():
@@ -2108,13 +2087,11 @@ def toggle_preset():
             for key in keys:
                 monitor_values[key][:] = DEFAULT_PRESET
                 dim_values[key] = 0
-            if target == "all":
+            if state.target == "all":
                 all_values[:] = list(DEFAULT_PRESET)
                 state.dim_all = 0
             preset_active = True
 
-        current_brightness, current_night_light, current_contrast = target_values()
-        current_dim = target_dim()
         _state_revision += 1
     update_popup_labels_and_sliders()
     update_tray_icon()
@@ -2143,7 +2120,7 @@ def create_app_icon():
         img = Image.open(_resource_path("icon.ico")).convert("RGBA")
         return img.resize((64, 64), Image.Resampling.LANCZOS)
     except Exception:
-        return create_text_icon(current_brightness)
+        return create_text_icon(state.selection().brightness)
 
 def create_text_icon(brightness_val):
     image = Image.new('RGBA', (64, 64), (0, 0, 0, 0))
@@ -3566,15 +3543,15 @@ def _monitor_position_text(m):
     return t("pos_top") if cy < (miny + maxy) / 2.0 else t("pos_bottom")
 
 def _target_name():
-    if target == "all":
+    if state.target == "all":
         return t("target_all")
-    m = MONITOR_BY_KEY.get(target) or {}
+    m = MONITOR_BY_KEY.get(state.target) or {}
     return t("target_mon").format(m.get("index", 0) + 1)
 
 def _target_subtitle():
-    if target == "all":
+    if state.target == "all":
         return t("target_all_sub")
-    m = MONITOR_BY_KEY.get(target) or {}
+    m = MONITOR_BY_KEY.get(state.target) or {}
     name = m.get("name") or "Display"
     return f"{name} · {_monitor_position_text(m)}"
 
@@ -3701,7 +3678,7 @@ def _draw_mini_map(canvas=None, width=None, height=None):
         c.delete("all")
         _mini_hit_boxes = []
         for m, x0, y0, x1, y1 in _mini_map_boxes(cw, ch):
-            active = (target == "all" or target == m["key"])
+            active = (state.target == "all" or state.target == m["key"])
             hover = (_mini_hover_key == m["key"]) and not active
             bw = max(1, int(round(x1 - x0)))
             bh = max(1, int(round(y1 - y0)))
@@ -3780,7 +3757,7 @@ def _draw_all_link(canvas=None):
         s = _ui_scale()
         w = int(round(44 * s))
         h = int(round(30 * s))
-        active = (target == "all")
+        active = (state.target == "all")
         c.create_image(0, 0, image=_all_link_photo(w, h, active, _link_hover),
                        anchor="nw")
     except Exception:
@@ -3881,14 +3858,14 @@ def _on_map_click(event):
     key = _map_key_under(event)
     if not key:
         return
-    _set_target("all" if key == target else key)
+    _set_target("all" if key == state.target else key)
 
 def _redraw_header_icons():
     _draw_all_link()
     _draw_mini_map()
 
 def _refresh_target_ui():
-    show_text = (target != "all")
+    show_text = (state.target != "all")
     if target_name_ref is not None:
         try:
             target_name_ref.config(text=_target_name())
@@ -3911,8 +3888,7 @@ def _refresh_target_ui():
     _draw_mini_map()
 
 def _set_target(new_target):
-    global target, current_brightness, current_night_light, current_contrast
-    global preset_active, preset_snapshot, current_dim, _state_revision
+    global preset_active, preset_snapshot, _state_revision
     if new_target != "all" and new_target not in monitor_values:
         new_target = "all"
     restored = False
@@ -3930,10 +3906,7 @@ def _set_target(new_target):
             preset_active = False
             preset_snapshot = None
             restored = True
-        target = new_target
         state.target = new_target
-        current_brightness, current_night_light, current_contrast = target_values()
-        current_dim = target_dim()
         _state_revision += 1
     if restored:
         sync_desired_values()
@@ -4050,7 +4023,7 @@ def _set_dim_suppressed(flag):
     _apply_dim_overlays()
 
 def _reset_dim():
-    global current_dim, _state_revision
+    global _state_revision
     # Resetting dim is a manual change: leave preset mode first (this also
     # restores the preset snapshot), then zero every monitor.
     _commit_user_mode()
@@ -4059,7 +4032,6 @@ def _reset_dim():
         for k in dim_values:
             dim_values[k] = 0
         _state_revision += 1
-    current_dim = 0
     _apply_dim_overlays()
     update_popup_labels_and_sliders()
     update_tray_icon()
@@ -4072,18 +4044,17 @@ def _write_target_dim(val):
     except Exception:
         val = 0
     with _monitor_lock:
-        if target == "all":
+        if state.target == "all":
             state.dim_all = val
             for k in list(dim_values):
                 dim_values[k] = val
-        elif target in dim_values:
-            dim_values[target] = val
+        elif state.target in dim_values:
+            dim_values[state.target] = val
         _state_revision += 1
 
 def set_dim(val):
-    global current_dim
-    current_dim = max(0, min(100, int(val)))
-    _write_target_dim(current_dim)
+    val = max(0, min(100, int(val)))
+    _write_target_dim(val)
     _commit_user_mode()
     _apply_dim_overlays()
     update_tray_icon()
@@ -4204,6 +4175,7 @@ def _show_popup_ui():
 
     close_about()
 
+    sel = state.selection()
     scale = _ui_scale()
     pw = int(round(POPUP_W * scale))
     ph = int(round(popup_height() * scale))
@@ -4276,11 +4248,11 @@ def _show_popup_ui():
     _attach_tooltip(canvas_sun, t("tooltip_brightness"))
 
     brightness_slider_ref = ThinSlider(frame, from_=0, to=100,
-                                       command=set_brightness, initial=current_brightness)
+                                       command=set_brightness, initial=sel.brightness)
     brightness_slider_ref.grid(row=1, column=1, columnspan=2, sticky="ew",
                                padx=(0, int(6 * scale)))
 
-    brightness_label_ref = tk.Label(frame, text=f"{current_brightness}",
+    brightness_label_ref = tk.Label(frame, text=f"{sel.brightness}",
                                     font=("Segoe UI", 10), fg=TEXT_COLOR,
                                     bg=PANEL_BG, width=4, anchor="e")
     brightness_label_ref.grid(row=1, column=3, sticky="e")
@@ -4293,11 +4265,11 @@ def _show_popup_ui():
     _attach_tooltip(canvas_moon, t("tooltip_night_light"))
 
     night_slider_ref = ThinSlider(frame, from_=0, to=100,
-                                  command=set_night_light, initial=current_night_light)
+                                  command=set_night_light, initial=sel.night_light)
     night_slider_ref.grid(row=2, column=1, columnspan=2, sticky="ew",
                           padx=(0, int(6 * scale)), pady=(int(2 * scale), 0))
 
-    night_label_ref = tk.Label(frame, text=f"{current_night_light}",
+    night_label_ref = tk.Label(frame, text=f"{sel.night_light}",
                                font=("Segoe UI", 10), fg=TEXT_COLOR,
                                bg=PANEL_BG, width=4, anchor="e")
     night_label_ref.grid(row=2, column=3, sticky="e", pady=(int(2 * scale), 0))
@@ -4310,11 +4282,11 @@ def _show_popup_ui():
     _attach_tooltip(canvas_dim, t("tooltip_dim_overlay"))
 
     dim_slider_ref = ThinSlider(frame, from_=0, to=100,
-                                command=set_dim, initial=current_dim)
+                                command=set_dim, initial=sel.dim)
     dim_slider_ref.grid(row=3, column=1, columnspan=2, sticky="ew",
                         padx=(0, int(6 * scale)), pady=(int(2 * scale), 0))
 
-    dim_label_ref = tk.Label(frame, text=f"{current_dim}",
+    dim_label_ref = tk.Label(frame, text=f"{sel.dim}",
                              font=("Segoe UI", 10), fg=TEXT_COLOR,
                              bg=PANEL_BG, width=4, anchor="e")
     dim_label_ref.grid(row=3, column=3, sticky="e", pady=(int(2 * scale), 0))
@@ -4327,11 +4299,11 @@ def _show_popup_ui():
     _attach_tooltip(canvas_contrast, t("tooltip_contrast"))
 
     contrast_slider_ref = ThinSlider(frame, from_=0, to=100,
-                                     command=set_contrast, initial=current_contrast)
+                                     command=set_contrast, initial=sel.contrast)
     contrast_slider_ref.grid(row=4, column=1, columnspan=2, sticky="ew",
                              padx=(0, int(6 * scale)), pady=(int(2 * scale), 0))
 
-    contrast_label_ref = tk.Label(frame, text=f"{current_contrast}",
+    contrast_label_ref = tk.Label(frame, text=f"{sel.contrast}",
                                   font=("Segoe UI", 10), fg=TEXT_COLOR,
                                   bg=PANEL_BG, width=4, anchor="e")
     contrast_label_ref.grid(row=4, column=3, sticky="e", pady=(int(2 * scale), 0))
@@ -4876,7 +4848,7 @@ _wheel_timer_failed = False
 def _wheel_apply(steps):
     if _shutting_down.is_set() or steps == 0:
         return
-    cur = current_brightness
+    cur = state.selection().brightness
     if steps > 0:
         val = (cur // WHEEL_STEP + steps) * WHEEL_STEP
     else:
@@ -5051,8 +5023,8 @@ _tray_debug(f"start argv={sys.argv!r}")
 
 tray_icon_ref = pystray.Icon(
     "Eyedim",
-    create_text_icon(current_brightness),
-    f"Eyedim - Brightness: {current_brightness}%",
+    create_text_icon(state.selection().brightness),
+    f"Eyedim - Brightness: {state.selection().brightness}%",
     pystray.Menu(
         pystray.MenuItem(lambda item: t("menu_settings"), show_popup, default=True),
         pystray.MenuItem(lambda item: t("menu_panel_test"), show_panel_test),
