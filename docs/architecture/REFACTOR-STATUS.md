@@ -22,11 +22,12 @@
 | `3fe66b2` | 2c: gamma snapshots из online state |
 | `72ddee8` | 3c: `eyedim_brightness.spring_step`/`advance_brightness` |
 | `660209e` | 3d: `eyedim_winapi.Win32GammaApi` |
+| `01962ee` | 3e: `eyedim_dimming.DimController` |
 
 Проверки на момент чекпоинта:
 
 - `python -m py_compile` всех модулей — OK.
-- `python -m unittest discover -s tests -p "test_*.py"` — **157/157 OK**.
+- `python -m unittest discover -s tests -p "test_*.py"` — **163/163 OK**.
 - PyInstaller `--onedir` собирается, все `eyedim_*` модули в архиве.
 - Live smoke на двух iiyama: старт, popup/tray, set brightness/night/dim, target, refresh,
   offline-монитор, save; после quit яркость 16/16, гамма нейтральна.
@@ -43,15 +44,13 @@
 
 ## Что осталось
 
-1. **3e. Dimming/overlays**: вынести `_dim_windows`/`_apply_dim_overlays`/геометрию
-   оверлеев в `eyedim_dimming.py` (Tk-часть — с осторожностью).
-2. **3f. Brightness worker**: вынести spring/VCP/retry loop в `eyedim_brightness.py`
+1. **3f. Brightness worker**: вынести spring/VCP/retry loop в `eyedim_brightness.py`
    с инъекцией `sbc`/VCP; сейчас вынесена только математика.
-3. **4. UI/tray/app**:
+2. **4. UI/tray/app**:
    - `eyedim_ui/` — popup, sliders, color picker, about, mini-map, panel test;
    - `eyedim_tray.py` — pystray;
    - `eyedim_app.py` с `main()`; `eyedim.pyw` — тонкий entry point.
-4. **5. Уборка**: убрать legacy-алиасы (`monitor_values`/`DimMap`-обёртки, если
+3. **5. Уборка**: убрать legacy-алиасы (`monitor_values`/`DimMap`-обёртки, если
    получится), обновить README (частично сделано), CI/чек-лист (добавлены
    `.github/workflows/tests.yml` и `tests/run-tests.ps1`).
 
@@ -70,7 +69,7 @@
 - Яркость 16/16; гамма нейтральна.
 - Рабочее дерево git чистое, кроме untracked `test/`.
 - Push не делался; тег `v2.3.19` указывает на `7d6c835`.
-- Полный этап 3e–5 не завершён, поэтому компьютер **не выключался**; goal остаётся
+- Полный этап 3f–5 не завершён, поэтому компьютер **не выключался**; goal остаётся
   активным для следующего раунда.
 
 ## Как продолжить
@@ -78,5 +77,5 @@
 ```powershell
 cd D:\MYPROJECTS\Eyedim
 python -m unittest discover -s tests -p "test_*.py" -v
-# далее — 3e/3f, затем UI/tray split
+# далее — 3f, затем UI/tray split
 ```
