@@ -97,13 +97,13 @@ import time
 from collections import OrderedDict
 
 from eyedim_core import (
-    build_gamma_ramp,
     dim_alpha as _dim_alpha,
     gamma_pairs_for_monitors,
     gamma_state_value as _gamma_state_value,
     monitor_gamma_pair,
     plan_brightness_restore,
 )
+from eyedim_gamma import apply_gamma_pairs
 from eyedim_monitors import (
     enumerate_monitor_dicts,
     enumerate_monitor_snapshot,
@@ -1155,45 +1155,38 @@ def update_popup_labels_and_sliders():
     if palette_btn_redraw_ref:
         palette_btn_redraw_ref()
 
+class _Win32GammaApi:
+    def create_dc(self, device):
+        hdc = None
+        try:
+            hdc = win32gui.CreateDC("DISPLAY", device, None)
+        except Exception:
+            hdc = None
+        if not hdc:
+            # Compatibility fallback for systems/drivers where only the
+            # legacy call form returns a usable display DC.
+            try:
+                hdc = win32gui.CreateDC(device, device, None)
+            except Exception:
+                hdc = None
+        return hdc
+
+    def set_ramp(self, hdc, ramp_bytes):
+        ramp = (ctypes.c_ushort * 768).from_buffer_copy(ramp_bytes)
+        return bool(_gdi32.SetDeviceGammaRamp(int(hdc), ramp))
+
+    def delete_dc(self, hdc):
+        win32gui.DeleteDC(hdc)
+
+
+_win32_gamma_api = _Win32GammaApi()
+
 def apply_gamma_values(values):
     """values: {monitor_key: (night_light, contrast)}"""
     with _monitor_lock:
         monitors_snapshot = list(MONITORS)
-    for m in monitors_snapshot:
-        pair = values.get(m["key"])
-        if pair is None:
-            continue
-        hdc = None
-        try:
-            try:
-                hdc = win32gui.CreateDC("DISPLAY", m["device"], None)
-            except Exception:
-                hdc = None
-            if not hdc:
-                # Compatibility fallback for systems/drivers where only the
-                # legacy call form returns a usable display DC.
-                try:
-                    hdc = win32gui.CreateDC(m["device"], m["device"], None)
-                except Exception:
-                    hdc = None
-            if not hdc:
-                _gamma_fail_once(m["key"], "CreateDC returned NULL")
-                continue
-            ramp_bytes = build_gamma_ramp(int(round(pair[0])), int(round(pair[1])))
-            ramp = (ctypes.c_ushort * 768).from_buffer_copy(ramp_bytes)
-            if not _gdi32.SetDeviceGammaRamp(int(hdc), ramp):
-                _gamma_fail_once(
-                    m["key"],
-                    "SetDeviceGammaRamp failed err="
-                    f"{ctypes.get_last_error()}")
-        except Exception as exc:
-            _gamma_fail_once(m["key"], f"gamma error: {exc}")
-        finally:
-            if hdc:
-                try:
-                    win32gui.DeleteDC(hdc)
-                except Exception:
-                    pass
+    apply_gamma_pairs(
+        monitors_snapshot, values, _win32_gamma_api, _gamma_fail_once)
 
 _gamma_logged = set()
 

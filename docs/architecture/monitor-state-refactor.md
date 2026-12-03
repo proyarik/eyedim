@@ -1,12 +1,13 @@
 # Переход к `MonitorState`, модульная архитектура и тесты `enumerate/refresh`
 
-Статус: **этапы 0–2f реализованы; этап 3 начат с `eyedim_settings.py`** (2026-12-04):
+Статус: **этапы 0–2f реализованы; этап 3 начат (settings, gamma apply)** (2026-12-04):
 добавлены `eyedim_monitors.py`, `eyedim_refresh.py`, `eyedim_state.py`,
-`eyedim_settings.py`; startup/runtime state принадлежит `AppState`,
+`eyedim_settings.py`, `eyedim_gamma.py`; startup/runtime state принадлежит `AppState`,
 `current_*`/`target`-глобалы удалены, UI читает `state.selection()`/`state.target`;
 отключённые мониторы сохраняются как `online=False`. Добавлены `tests/fakes.py`,
 `tests/test_monitors.py`, `tests/test_refresh.py`, `tests/test_state.py`,
-`tests/test_settings.py`; всего 139 тестов. Остальные сервисы/UI (3b–5) ниже — план.
+`tests/test_settings.py`, `tests/test_gamma.py`; всего 145 тестов.
+Остальные сервисы/UI (3c–5) ниже — план.
 Основание: замечания 3.1–3.2 из `test/Eyedim_замечания_chatgpt_2.txt` и текущая практика
 поддержки `eyedim.pyw` (5 200 строк, один файл; на момент начала было 27 unit-тестов
 только для чистых функций).
@@ -627,7 +628,7 @@ Definition of done для каждого этапа:
    python -m py_compile eyedim.pyw eyedim_core.py eyedim_monitors.py eyedim_refresh.py
    python -m unittest discover -s tests -p "test_*.py" -v
    ```
-   Всего на момент этапа 1 — 86 тестов (с этапами 2a-ii/2e/2f/3a — 139).
+   Всего на момент этапа 1 — 86 тестов (с этапами 2a-ii/2e/2f/3a/3b — 145).
 6. Live-проба: копия приложения с таймером `refresh_monitors()` на двух мониторах —
    refresh завершился без исключений, `original_brightness` перечитан (16/16),
    приложение корректно вышло.
@@ -669,12 +670,14 @@ Definition of done для каждого этапа:
 values/dim/original/last сохраняются и переживают save/restart. Runtime-мутации
 всех полей идут через state. 3a: `eyedim_settings.py` содержит `default_config_dir`,
 `config_path`, `load_config`, `atomic_write_json`; app использует их вместо
-локального JSON I/O.
+локального JSON I/O. 3b: `eyedim_gamma.apply_gamma_pairs` принимает `GammaApi`
+и применяет ramp’ы; Win32-адаптер остаётся в app, hardware-логика тестируется
+фейком.
 
 Проверка: 20 000 случайных конфигов/мониторов/current brightness (включая
 невалидные компоненты `values`) — проекция `AppState` совпала со старой
 реализацией по all/monitors/target/dims/original/last/show_contrast.
 Защитное отличие: `monitors`-записи без `Mapping`/`key` пропускаются, в живом
 приложении такие записи недостижимы. `tests/test_state.py` — 40 тестов,
-`tests/test_refresh.py` — 27, `tests/test_settings.py` — 10.
-Всего 139 тестов.
+`tests/test_refresh.py` — 27, `tests/test_settings.py` — 10,
+`tests/test_gamma.py` — 6. Всего 145 тестов.
