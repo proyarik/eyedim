@@ -1441,19 +1441,14 @@ BRIGHTNESS_FRAME = 1.0 / 40
 GAMMA_RESTORE_DELAY = 0.12
 MAX_BRIGHTNESS_RETRIES = 3
 _brightness_force = True
-desired_values = {key: vals[0] for key, vals in monitor_values.items()}
-
-def sync_desired_values():
-    with _monitor_lock:
-        for key in list(desired_values):
-            if key not in monitor_values:
-                desired_values.pop(key, None)
-        for key in monitor_values:
-            desired_values[key] = monitor_values[key][0]
 
 def _desired_snapshot():
     with _monitor_lock:
-        return (dict(desired_values), dict(MONITOR_BY_KEY))
+        return (
+            {key: monitor.values[0]
+             for key, monitor in state.monitors.items() if monitor.online},
+            dict(MONITOR_BY_KEY),
+        )
 
 def _mark_applied(key, value):
     with _monitor_lock:
@@ -1486,11 +1481,13 @@ def brightness_worker():
         nonlocal writers, fail_streak, last_time
         _close_vcp_writers(writers)
         writers = None
-        sync_desired_values()
         with _monitor_lock:
-            items = [(key, val, _sbc_index(MONITOR_BY_KEY.get(key)))
-                     for key, val in desired_values.items()
-                     if MONITOR_BY_KEY.get(key) is not None]
+            items = [
+                (key, monitor.values[0],
+                 _sbc_index(MONITOR_BY_KEY.get(key)))
+                for key, monitor in state.monitors.items()
+                if monitor.online and MONITOR_BY_KEY.get(key) is not None
+            ]
         for key, val, idx in items:
             if _shutting_down.is_set():
                 return False
@@ -1599,13 +1596,12 @@ def enqueue_brightness(value=None, force=False):
     global _brightness_force
     if _shutting_down.is_set():
         return
-    if value is None:
-        sync_desired_values()
-    else:
+    if value is not None:
         val = max(0, min(100, int(round(value))))
         with _monitor_lock:
-            for key in desired_values:
-                desired_values[key] = val
+            for monitor in state.monitors.values():
+                if monitor.online:
+                    monitor.values[0] = val
     if force:
         _brightness_force = True
     brightness_dirty.set()
@@ -1785,11 +1781,6 @@ def refresh_monitors():
                 if key not in new_state_monitors}
             monitor_values = new_monitor_values
             dim_values = DimMap(state, online_only=True)
-            for key in list(desired_values):
-                if key not in monitor_values:
-                    desired_values.pop(key, None)
-            for key in monitor_values:
-                desired_values.setdefault(key, monitor_values[key][0])
             _state_revision += 1
     if conflict:
         _tray_debug(
@@ -1811,7 +1802,6 @@ def reapply_all():
     if _monitors_dirty.is_set():
         _monitors_dirty.clear()
         refresh_monitors()
-    sync_desired_values()
     enqueue_brightness(None, force=True)
     request_gamma_static()
 
@@ -2077,7 +2067,6 @@ def toggle_preset():
         _state_revision += 1
     update_popup_labels_and_sliders()
     update_tray_icon()
-    sync_desired_values()
     enqueue_brightness(None, force=True)
     request_gamma_static()
     _apply_dim_overlays()
@@ -3891,7 +3880,6 @@ def _set_target(new_target):
         state.target = new_target
         _state_revision += 1
     if restored:
-        sync_desired_values()
         enqueue_brightness(None, force=True)
         request_gamma_static()
         _apply_dim_overlays()

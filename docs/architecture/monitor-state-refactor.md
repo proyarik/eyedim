@@ -4,7 +4,8 @@
 добавлены `eyedim_monitors.py`, `eyedim_refresh.py`, `eyedim_state.py`,
 `eyedim_settings.py`, `eyedim_gamma.py`; startup/runtime state принадлежит `AppState`,
 `current_*`/`target`-глобалы удалены, UI читает `state.selection()`/`state.target`;
-отключённые мониторы сохраняются как `online=False`. Добавлены `tests/fakes.py`,
+`desired_values` удалён — brightness worker берёт снимок из state; отключённые
+мониторы сохраняются как `online=False`. Добавлены `tests/fakes.py`,
 `tests/test_monitors.py`, `tests/test_refresh.py`, `tests/test_state.py`,
 `tests/test_settings.py`, `tests/test_gamma.py`; всего 145 тестов.
 Остальные сервисы/UI (3c–5) ниже — план.
@@ -672,7 +673,8 @@ values/dim/original/last сохраняются и переживают save/res
 `config_path`, `load_config`, `atomic_write_json`; app использует их вместо
 локального JSON I/O. 3b: `eyedim_gamma.apply_gamma_pairs` принимает `GammaApi`
 и применяет ramp’ы; Win32-адаптер остаётся в app, hardware-логика тестируется
-фейком.
+фейком. 2b: `desired_values` удалён; brightness worker строит snapshot из
+`state.monitors` (только online), `last_applied` пишется в `MonitorState`.
 
 Проверка: 20 000 случайных конфигов/мониторов/current brightness (включая
 невалидные компоненты `values`) — проекция `AppState` совпала со старой
