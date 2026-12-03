@@ -103,6 +103,7 @@ from eyedim_core import (
     monitor_gamma_pair,
     plan_brightness_restore,
 )
+from eyedim_brightness import advance_brightness
 from eyedim_gamma import apply_gamma_pairs
 from eyedim_monitors import (
     enumerate_monitor_dicts,
@@ -1549,18 +1550,8 @@ def brightness_worker():
                 target_val = float(desired_snapshot[key])
                 p = pos.get(key, float(last.get(key, target_val)))
                 v = vel.get(key, 0.0)
-                if abs(p - target_val) <= 1.0 and abs(v) <= 3.0:
-                    pos[key], vel[key] = target_val, 0.0
-                else:
-                    x = p - target_val
-                    k = v + w * x
-                    e = math.exp(-w * dt)
-                    p = target_val + (x + k * dt) * e
-                    v = (v - k * w * dt) * e
-                    if abs(p - target_val) < 1.0 and abs(v) < 3.0:
-                        p, v = target_val, 0.0
-                    pos[key], vel[key] = p, v
-                val = max(0, min(100, int(round(p))))
+                val, p, v = advance_brightness(p, v, target_val, dt, w)
+                pos[key], vel[key] = p, v
                 if val == last.get(key):
                     continue
                 m = monitor_snapshot.get(key)

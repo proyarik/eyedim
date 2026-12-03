@@ -2,13 +2,14 @@
 
 Статус: **этапы 0–2f реализованы; этап 3 начат (settings, gamma apply)** (2026-12-04):
 добавлены `eyedim_monitors.py`, `eyedim_refresh.py`, `eyedim_state.py`,
-`eyedim_settings.py`, `eyedim_gamma.py`; startup/runtime state принадлежит `AppState`,
+`eyedim_settings.py`, `eyedim_gamma.py`, `eyedim_brightness.py`;
+startup/runtime state принадлежит `AppState`,
 `current_*`/`target`-глобалы удалены, UI читает `state.selection()`/`state.target`;
 `desired_values` удалён — brightness worker берёт снимок из state; отключённые
 мониторы сохраняются как `online=False`. Добавлены `tests/fakes.py`,
 `tests/test_monitors.py`, `tests/test_refresh.py`, `tests/test_state.py`,
-`tests/test_settings.py`, `tests/test_gamma.py`; всего 145 тестов.
-Остальные сервисы/UI (3c–5) ниже — план.
+`tests/test_settings.py`, `tests/test_gamma.py`, `tests/test_brightness.py`;
+всего 152 теста. Остальные сервисы/UI (3c–5) ниже — план.
 Основание: замечания 3.1–3.2 из `test/Eyedim_замечания_chatgpt_2.txt` и текущая практика
 поддержки `eyedim.pyw` (5 200 строк, один файл; на момент начала было 27 unit-тестов
 только для чистых функций).
@@ -629,7 +630,7 @@ Definition of done для каждого этапа:
    python -m py_compile eyedim.pyw eyedim_core.py eyedim_monitors.py eyedim_refresh.py
    python -m unittest discover -s tests -p "test_*.py" -v
    ```
-   Всего на момент этапа 1 — 86 тестов (с этапами 2a-ii/2e/2f/3a/3b — 145).
+   Всего на момент этапа 1 — 86 тестов (с этапами 2a-ii/2e/2f/3a–3c — 152).
 6. Live-проба: копия приложения с таймером `refresh_monitors()` на двух мониторах —
    refresh завершился без исключений, `original_brightness` перечитан (16/16),
    приложение корректно вышло.
@@ -676,6 +677,8 @@ values/dim/original/last сохраняются и переживают save/res
 фейком. 2b: `desired_values` удалён; brightness worker строит snapshot из
 `state.monitors` (только online), `last_applied` пишется в `MonitorState`.
 2c: gamma request/worker/apply_direct снимают online `state.monitors` под lock.
+3c: `eyedim_brightness.spring_step` — чистая математика spring-анимации,
+worker использует её вместо inline-формул.
 
 Проверка: 20 000 случайных конфигов/мониторов/current brightness (включая
 невалидные компоненты `values`) — проекция `AppState` совпала со старой
@@ -683,4 +686,4 @@ values/dim/original/last сохраняются и переживают save/res
 Защитное отличие: `monitors`-записи без `Mapping`/`key` пропускаются, в живом
 приложении такие записи недостижимы. `tests/test_state.py` — 40 тестов,
 `tests/test_refresh.py` — 27, `tests/test_settings.py` — 10,
-`tests/test_gamma.py` — 6. Всего 145 тестов.
+`tests/test_gamma.py` — 6, `tests/test_brightness.py` — 7. Всего 152 теста.
