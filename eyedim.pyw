@@ -112,7 +112,7 @@ from eyedim_monitors import (
     sbc_index as _sbc_index,
 )
 from eyedim_refresh import MonitorView, RefreshInput, plan_refresh
-from eyedim_state import AppState
+from eyedim_state import AppState, MonitorState
 
 # --- SYSTEM CONSTANTS ---
 DWMWA_WINDOW_CORNER_PREFERENCE = 33
@@ -617,29 +617,28 @@ def _raw_brightness_for(m):
     idx = _sbc_index(m)
     return _raw_now[idx] if idx is not None and idx < len(_raw_now) else None
 
-_startup_state = AppState.from_config(
+state = AppState.from_config(
     _cfg,
     MONITORS,
     current_brightness={m["key"]: _raw_brightness_for(m) for m in MONITORS},
     first_run=_first_run,
 )
-all_values = list(_startup_state.all_values)
+# 2a-ii-1: monitor_values and all_values are aliases of the AppState lists.
+all_values = state.all_values
 monitor_values = {
-    key: list(m.values) for key, m in _startup_state.monitors.items()}
-dim_values = {key: m.dim for key, m in _startup_state.monitors.items()}
-target = _startup_state.target
-dim_all = _startup_state.dim_all
+    key: m.values for key, m in state.monitors.items()}
+dim_values = {key: m.dim for key, m in state.monitors.items()}
+target = state.target
+dim_all = state.dim_all
 original_brightness = {
-    key: m.original_brightness for key, m in _startup_state.monitors.items()}
+    key: m.original_brightness for key, m in state.monitors.items()}
 last_applied_brightness = {
     key: m.last_applied_brightness
-    for key, m in _startup_state.monitors.items()}
-show_contrast = _startup_state.show_contrast
-preset_active = _startup_state.preset_active
+    for key, m in state.monitors.items()}
+show_contrast = state.show_contrast
+preset_active = state.preset_active
 preset_snapshot = None
-# The app still owns runtime state in module globals; the startup AppState
-# is only the parsing/validation boundary for now (stage 2a-i).
-del _startup_state, _raw_now, _raw_brightness_for
+del _raw_now, _raw_brightness_for
 
 def target_values():
     if target == "all":
@@ -671,6 +670,13 @@ def popup_height():
 
 current_brightness, current_night_light, current_contrast = target_values()
 current_dim = target_dim()
+
+def _sync_state_dims():
+    state.dim_all = dim_all
+    for key, value in dim_values.items():
+        monitor = state.monitors.get(key)
+        if monitor is not None:
+            monitor.dim = value
 
 _reapply_timer = None
 _watcher_hwnd = None
@@ -1791,10 +1797,31 @@ def refresh_monitors():
             original_brightness = dict(outcome.originals)
             MONITORS = new
             MONITOR_BY_KEY = {m["key"]: m for m in new}
-            monitor_values = {
-                key: list(rm.values) for key, rm in outcome.monitors.items()}
-            dim_values = {
-                key: rm.dim for key, rm in outcome.monitors.items()}
+            meta_by_key = {m["key"]: m for m in new}
+            new_state_monitors = {}
+            new_monitor_values = {}
+            new_dims = {}
+            for key, rm in outcome.monitors.items():
+                meta = meta_by_key.get(key, {})
+                ms = MonitorState.from_entry(
+                    meta,
+                    values=rm.values,
+                    dim=rm.dim,
+                    original=rm.original,
+                    last_applied=last_applied_brightness.get(key),
+                    order=len(new_state_monitors),
+                )
+                new_state_monitors[key] = ms
+                new_monitor_values[key] = ms.values
+                new_dims[key] = rm.dim
+            state.monitors = new_state_monitors
+            state.order = list(outcome.monitors)
+            state.target = outcome.target
+            state.all_values = all_values
+            state.dim_all = dim_all
+            state.show_contrast = show_contrast
+            monitor_values = new_monitor_values
+            dim_values = new_dims
             target = outcome.target
             current_brightness, current_night_light, current_contrast = target_values()
             current_dim = target_dim()
@@ -2006,7 +2033,7 @@ def _commit_user_mode():
             if target != "all":
                 for key, vals in preset_snapshot["monitors"].items():
                     if key != target and key in monitor_values:
-                        monitor_values[key] = list(vals)
+                        monitor_values[key][:] = vals
                 all_values[:] = preset_snapshot["all"]
                 for key, val in preset_snapshot.get("dim_monitors", {}).items():
                     if key != target and key in dim_values:
@@ -2014,6 +2041,7 @@ def _commit_user_mode():
                 dim_all = preset_snapshot.get("dim_all", dim_all)
         preset_active = False
         preset_snapshot = None
+        _sync_state_dims()
         _state_revision += 1
     schedule_save()
 
@@ -2066,7 +2094,7 @@ def toggle_preset():
             all_values[:] = preset_snapshot["all"]
             for key, vals in preset_snapshot["monitors"].items():
                 if key in monitor_values:
-                    monitor_values[key] = list(vals)
+                    monitor_values[key][:] = vals
             for key, val in preset_snapshot.get("dim_monitors", {}).items():
                 if key in dim_values:
                     dim_values[key] = val
@@ -2081,7 +2109,7 @@ def toggle_preset():
                 "dim_monitors": {key: dim_values.get(key, 0) for key in keys},
             }
             for key in keys:
-                monitor_values[key] = list(DEFAULT_PRESET)
+                monitor_values[key][:] = DEFAULT_PRESET
                 dim_values[key] = 0
             if target == "all":
                 all_values[:] = list(DEFAULT_PRESET)
@@ -2090,6 +2118,7 @@ def toggle_preset():
 
         current_brightness, current_night_light, current_contrast = target_values()
         current_dim = target_dim()
+        _sync_state_dims()
         _state_revision += 1
     update_popup_labels_and_sliders()
     update_tray_icon()
@@ -3896,7 +3925,7 @@ def _set_target(new_target):
             all_values[:] = preset_snapshot["all"]
             for key, vals in preset_snapshot["monitors"].items():
                 if key in monitor_values:
-                    monitor_values[key] = list(vals)
+                    monitor_values[key][:] = vals
             for key, val in preset_snapshot.get("dim_monitors", {}).items():
                 if key in dim_values:
                     dim_values[key] = val
@@ -3905,8 +3934,10 @@ def _set_target(new_target):
             preset_snapshot = None
             restored = True
         target = new_target
+        state.target = new_target
         current_brightness, current_night_light, current_contrast = target_values()
         current_dim = target_dim()
+        _sync_state_dims()
         _state_revision += 1
     if restored:
         sync_desired_values()
@@ -4031,6 +4062,7 @@ def _reset_dim():
         dim_all = 0
         for k in dim_values:
             dim_values[k] = 0
+        _sync_state_dims()
         _state_revision += 1
     current_dim = 0
     _apply_dim_overlays()
@@ -4047,6 +4079,7 @@ def _write_target_dim(val):
                 dim_values[k] = val
         elif target in dim_values:
             dim_values[target] = val
+        _sync_state_dims()
         _state_revision += 1
 
 def set_dim(val):
@@ -4393,7 +4426,9 @@ def _show_popup_ui():
 
     def on_toggle_contrast(e=None):
         global show_contrast
-        show_contrast = not show_contrast
+        with _monitor_lock:
+            show_contrast = not show_contrast
+            state.show_contrast = show_contrast
         restore_gamma_for_all_monitors()
         update_tray_icon()
         schedule_save()

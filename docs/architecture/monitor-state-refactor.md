@@ -1,11 +1,12 @@
 # Переход к `MonitorState`, модульная архитектура и тесты `enumerate/refresh`
 
-Статус: **этапы 0–1 реализованы; этап 2a-i начат** (2026-12-04): добавлены
+Статус: **этапы 0–1 реализованы; этап 2a-ii-1 выполнен** (2026-12-04): добавлены
 `eyedim_monitors.py`, `eyedim_refresh.py`, `eyedim_state.py`; startup-парсинг
-`config.json` переведён на `AppState.from_config`, но runtime-состояние пока
-остаётся в глобальных переменных. Добавлены `tests/fakes.py`, `tests/test_monitors.py`,
-`tests/test_refresh.py`, `tests/test_state.py`; всего 113 тестов.
-Этапы 2a-ii–5 ниже остаются планом.
+`config.json` идёт через `AppState`, `monitor_values`/`all_values` — алиасы
+state-списков. `dim_values`/`original_brightness`/`last_applied_brightness`
+пока глобалы. Добавлены `tests/fakes.py`, `tests/test_monitors.py`,
+`tests/test_refresh.py`, `tests/test_state.py`; всего 115 тестов.
+Этапы 2a-ii-2–5 ниже остаются планом.
 Основание: замечания 3.1–3.2 из `test/Eyedim_замечания_chatgpt_2.txt` и текущая практика
 поддержки `eyedim.pyw` (5 200 строк, один файл; на момент начала было 27 unit-тестов
 только для чистых функций).
@@ -626,7 +627,7 @@ Definition of done для каждого этапа:
    python -m py_compile eyedim.pyw eyedim_core.py eyedim_monitors.py eyedim_refresh.py
    python -m unittest discover -s tests -p "test_*.py" -v
    ```
-   Всего на момент этапа 1 — 86 тестов (с этапом 2a-i — 113).
+   Всего на момент этапа 1 — 86 тестов (с этапом 2a-ii-1 — 115).
 6. Live-проба: копия приложения с таймером `refresh_monitors()` на двух мониторах —
    refresh завершился без исключений, `original_brightness` перечитан (16/16),
    приложение корректно вышло.
@@ -652,14 +653,21 @@ Definition of done для каждого этапа:
   `preset_active` (offline-мониторы исключены из выбора).
 
 2a-i: `eyedim.pyw` на startup вызывает `AppState.from_config`, проецирует результат
-в существующие глобалы (`monitor_values`, `dim_values`, `target`, `all_values`,
-`dim_all`, `original_brightness`, `last_applied_brightness`, `show_contrast`) и
-удаляет временные `_startup_state`/`_raw_now`/`_raw_brightness_for`. Runtime-мутации пока идут через
-глобалы; это следующий подэтап 2a-ii. Старый ручной парсинг удалён.
+в существующие глобалы и удаляет временные `_startup_state`/`_raw_now`.
+2a-ii-1: `monitor_values` и `all_values` — **алиасы** списков `AppState`
+(`state.monitors[key].values`, `state.all_values`), поэтому существующие чтения
+работают без изменений. Все переприсваивания `monitor_values[key] = ...` заменены
+на in-place `[:]`; `refresh_monitors` пересобирает `state.monitors/order` и алиасы.
+`state.target`, `state.dim_all`/`dims` и `state.show_contrast` синхронизируются
+в точках изменения. `refresh_monitors` пересобирает `MonitorState` через
+`MonitorState.from_entry`, поэтому name/iface/device/rect/sbc_index/order тоже
+обновляются. `dim_values`, `original_brightness` и
+`last_applied_brightness` пока остаются глобалами — следующий подэтап 2a-ii-2.
+Runtime-мутации значений уже идут через state-алиасы.
 
 Проверка: 20 000 случайных конфигов/мониторов/current brightness (включая
 невалидные компоненты `values`) — проекция `AppState` совпала со старой
 реализацией по all/monitors/target/dims/original/last/show_contrast.
 Защитное отличие: `monitors`-записи без `Mapping`/`key` пропускаются, в живом
-приложении такие записи недостижимы. `tests/test_state.py` — 27 тестов.
-Всего 113 тестов.
+приложении такие записи недостижимы. `tests/test_state.py` — 29 тестов.
+Всего 115 тестов.

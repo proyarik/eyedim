@@ -30,6 +30,44 @@ def mon(key, name=None, iface=None, device=None, rect=(0, 0, 100, 100),
     }
 
 
+class TestMonitorStateFromEntry(unittest.TestCase):
+    def test_metadata_and_values(self):
+        entry = {
+            "key": "a", "iface": "I", "device": "D", "name": "N",
+            "rect": [1, 2, 3, 4], "hmon": 9, "primary": True,
+            "sbc_index": 2, "sbc_method": "VCP",
+        }
+        m = MonitorState.from_entry(
+            entry, values=[1, 2, 3], dim=7, original=16,
+            last_applied=17, order=3)
+        self.assertEqual(m.key, "a")
+        self.assertEqual(m.iface, "I")
+        self.assertEqual(m.device, "D")
+        self.assertEqual(m.name, "N")
+        self.assertEqual(m.rect, (1, 2, 3, 4))
+        self.assertEqual(m.hmon, 9)
+        self.assertTrue(m.primary)
+        self.assertEqual(m.sbc_index, 2)
+        self.assertEqual(m.sbc_method, "VCP")
+        self.assertEqual(m.values, [1, 2, 3])
+        self.assertEqual(m.dim, 7)
+        self.assertEqual(m.original_brightness, 16)
+        self.assertEqual(m.last_applied_brightness, 17)
+        self.assertEqual(m.order, 3)
+
+    def test_invalid_fields(self):
+        m = MonitorState.from_entry(
+            {"key": "a", "sbc_index": True, "sbc_method": None,
+             "rect": "bad"},
+            values=[150, -1, 50], dim=150, order=-1)
+        self.assertIsNone(m.sbc_index)
+        self.assertIsNone(m.sbc_method)
+        self.assertEqual(m.rect, (0, 0, 0, 0))
+        self.assertEqual(m.values, [100, 0, 50])
+        self.assertEqual(m.dim, 100)
+        self.assertEqual(m.order, -1)
+
+
 class TestBootstrapBrightness(unittest.TestCase):
     def test_first_run_or_clean_start_uses_current(self):
         for first_run, clean in ((True, False), (False, True)):

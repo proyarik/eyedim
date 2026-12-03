@@ -77,6 +77,43 @@ class MonitorState:
     online: bool = True
     order: int = 0
 
+    @classmethod
+    def from_entry(cls, entry: Mapping[str, Any], *,
+                   values: Sequence[int], dim: int = 0,
+                   original: int | None = None,
+                   last_applied: int | None = None,
+                   order: int = 0) -> "MonitorState":
+        entry = entry if isinstance(entry, Mapping) else {}
+        raw_idx = entry.get("sbc_index")
+        sbc_idx = (raw_idx
+                   if isinstance(raw_idx, int) and not isinstance(raw_idx, bool)
+                   and raw_idx >= 0 else None)
+        raw_rect = entry.get("rect")
+        try:
+            rect = (tuple(int(v) for v in raw_rect)
+                    if isinstance(raw_rect, (list, tuple))
+                    and len(raw_rect) == 4 else (0, 0, 0, 0))
+        except Exception:
+            rect = (0, 0, 0, 0)
+        return cls(
+            key=str(entry.get("key") or ""),
+            iface=str(entry.get("iface") or ""),
+            device=str(entry.get("device") or ""),
+            name=str(entry.get("name") or ""),
+            rect=rect,
+            hmon=entry.get("hmon"),
+            primary=bool(entry.get("primary", False)),
+            sbc_index=sbc_idx,
+            sbc_method=(str(entry.get("sbc_method"))
+                        if entry.get("sbc_method") is not None else None),
+            values=list(_triple(values, DEFAULT_VALUES)),
+            dim=_clamp(dim, 0),
+            original_brightness=original,
+            last_applied_brightness=last_applied,
+            online=True,
+            order=order,
+        )
+
 
 @dataclass(frozen=True)
 class Selection:
@@ -219,23 +256,13 @@ class AppState:
             )
             if key not in state.monitors:
                 state.order.append(key)
-            state.monitors[key] = MonitorState(
-                key=key,
-                iface=str(entry.get("iface") or ""),
-                device=str(entry.get("device") or ""),
-                name=str(entry.get("name") or ""),
-                rect=tuple(entry.get("rect") or (0, 0, 0, 0)),
-                hmon=entry.get("hmon"),
-                primary=bool(entry.get("primary", False)),
-                sbc_index=sbc_idx,
-                sbc_method=(str(entry.get("sbc_method"))
-                            if entry.get("sbc_method") is not None else None),
-                values=list(values),
-                dim=_clamp(saved_dims.get(key, dim_all), 0),
-                original_brightness=original,
-                last_applied_brightness=bootstrap_last_applied(
+            state.monitors[key] = MonitorState.from_entry(
+                entry,
+                values=values,
+                dim=saved_dims.get(key, dim_all),
+                original=original,
+                last_applied=bootstrap_last_applied(
                     current, saved_last.get(key)),
-                online=True,
                 order=pos,
             )
         target = raw.get("target")
