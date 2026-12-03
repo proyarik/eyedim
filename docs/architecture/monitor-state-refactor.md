@@ -1,9 +1,10 @@
 # Переход к `MonitorState`, модульная архитектура и тесты `enumerate/refresh`
 
-Статус: **этапы 0–1 реализованы** (2026-12-04): добавлены `eyedim_monitors.py`,
-`eyedim_refresh.py`; `eyedim.pyw` переведён на них; добавлены `tests/fakes.py`,
-`tests/test_monitors.py`, `tests/test_refresh.py`; всего 86 тестов.
-Этапы 2–5 ниже остаются планом.
+Статус: **этапы 0–1 реализованы; этап 2 начат** (2026-12-04): добавлены
+`eyedim_monitors.py`, `eyedim_refresh.py`, `eyedim_state.py` (модель + config,
+пока не подключена к app); добавлены `tests/fakes.py`, `tests/test_monitors.py`,
+`tests/test_refresh.py`, `tests/test_state.py`; всего 110 тестов.
+Этапы 2a–5 ниже остаются планом.
 Основание: замечания 3.1–3.2 из `test/Eyedim_замечания_chatgpt_2.txt` и текущая практика
 поддержки `eyedim.pyw` (5 200 строк, один файл; на момент начала было 27 unit-тестов
 только для чистых функций).
@@ -622,10 +623,31 @@ Definition of done для каждого этапа:
    python -m py_compile eyedim.pyw eyedim_core.py eyedim_monitors.py eyedim_refresh.py
    python -m unittest discover -s tests -p "test_*.py" -v
    ```
-   Всего 86 тестов.
+   Всего на момент этапа 1 — 86 тестов (с фундаментом этапа 2 — 110).
 6. Live-проба: копия приложения с таймером `refresh_monitors()` на двух мониторах —
    refresh завершился без исключений, `original_brightness` перечитан (16/16),
    приложение корректно вышло.
 7. Live-проба гонки F1: во время `get_brightness` вызывается `set_brightness(77)`;
    refresh обнаружил смену `_state_revision`, не применил старый outcome, значения 77
    сохранились, в логе `state changed while reading monitors; retrying later`.
+
+## 14. Этап 2: фундамент `AppState` (реализован, ещё не подключён)
+
+`eyedim_state.py`:
+
+- `MonitorState` (переходная форма с `values: list[int]`, metadata, `online`, `order`);
+- `AppState` (`monitors`, `order`, `target`, `all_values`, `dim_all`, `preset`,
+  `show_contrast`);
+- `Selection`, `PresetSnapshot`;
+- `bootstrap_original_brightness` / `bootstrap_last_applied` — точная копия
+  startup-эвристики;
+- `AppState.from_config(raw, monitors, current_brightness, first_run)` — парсинг
+  текущего `config.json`, включая legacy-список `original_brightness`,
+  `all`→`user`→default, clamp, target fallback, дубликаты ключей;
+- `AppState.to_config(preferences, clean_exit)` — та же схема JSON;
+- `selection`, `target_values`, `target_dim`, `values_are_mixed`, `dim_is_mixed`,
+  `preset_active` (offline-мониторы исключены из выбора).
+
+`tests/test_state.py` — 24 теста (bootstrap, from/to config, roundtrip, legacy list,
+offline selection, duplicates). Модуль пока не импортируется из `eyedim.pyw`;
+подключение — подэтапы 2a–2f. Всего 110 тестов.

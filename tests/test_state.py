@@ -1,0 +1,293 @@
+"""Tests for the AppState/MonitorState model (phase 2 foundation)."""
+
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from eyedim_state import (  # noqa: E402
+    AppState,
+    MonitorState,
+    Selection,
+    bootstrap_last_applied,
+    bootstrap_original_brightness,
+)
+
+
+def mon(key, name=None, iface=None, device=None, rect=(0, 0, 100, 100),
+        primary=False, sbc_index=0, sbc_method="VCP", hmon=1):
+    return {
+        "key": key,
+        "name": name or f"Monitor {key}",
+        "iface": iface or f"IFACE-{key}",
+        "device": device or f"DEV-{key}",
+        "rect": rect,
+        "primary": primary,
+        "sbc_index": sbc_index,
+        "sbc_method": sbc_method,
+        "hmon": hmon,
+    }
+
+
+class TestBootstrapBrightness(unittest.TestCase):
+    def test_first_run_or_clean_start_uses_current(self):
+        for first_run, clean in ((True, False), (False, True)):
+            self.assertEqual(
+                bootstrap_original_brightness(
+                    40, 80, 40, clean_start=clean, first_run=first_run),
+                40)
+
+    def test_missing_current_uses_saved_original(self):
+        self.assertEqual(
+            bootstrap_original_brightness(
+                None, 80, None, clean_start=False, first_run=False),
+            80)
+
+    def test_current_equals_last_applied_uses_saved_original(self):
+        self.assertEqual(
+            bootstrap_original_brightness(
+                40, 80, 40, clean_start=False, first_run=False),
+            80)
+
+    def test_current_differs_from_last_applied_uses_current(self):
+        self.assertEqual(
+            bootstrap_original_brightness(
+                40, 80, 60, clean_start=False, first_run=False),
+            40)
+
+    def test_zero_is_valid(self):
+        self.assertEqual(
+            bootstrap_original_brightness(
+                0, 80, 60, clean_start=False, first_run=False), 0)
+        self.assertEqual(
+            bootstrap_original_brightness(
+                None, 0, None, clean_start=False, first_run=False), 0)
+
+    def test_invalid_saved_original_is_none(self):
+        self.assertIsNone(
+            bootstrap_original_brightness(
+                None, 101, None, clean_start=False, first_run=False))
+        self.assertIsNone(
+            bootstrap_original_brightness(
+                "bad", None, None, clean_start=False, first_run=False))
+
+    def test_last_applied(self):
+        self.assertEqual(bootstrap_last_applied(40, 80), 40)
+        self.assertEqual(bootstrap_last_applied(None, 80), 80)
+        self.assertIsNone(bootstrap_last_applied(None, None))
+
+
+class TestFromConfig(unittest.TestCase):
+    def test_two_monitors(self):
+        raw = {
+            "all": [70, 20, 60],
+            "monitors": {
+                "a": {"name": "A", "values": [10, 11, 12]},
+                "b": {"name": "B", "values": [20, 21, 22]},
+            },
+            "dim_all": 5,
+            "dim_monitors": {"a": 7},
+            "target": "b",
+            "original_brightness": {"a": 30, "b": 40},
+            "last_applied_brightness": {"a": 10, "b": 20},
+            "show_contrast": True,
+            "clean_exit": True,
+        }
+        state = AppState.from_config(
+            raw,
+            [mon("a", primary=True, rect=(0, 0, 100, 100)),
+             mon("b", rect=(100, 0, 200, 100), sbc_index=1)],
+            current_brightness={"a": 50, "b": 50},
+            first_run=False,
+        )
+        self.assertEqual(state.order, ["a", "b"])
+        self.assertEqual(state.target, "b")
+        self.assertTrue(state.show_contrast)
+        self.assertEqual(state.all_values, [70, 20, 60])
+        self.assertEqual(state.dim_all, 5)
+        a = state.monitors["a"]
+        self.assertEqual(a.values, [10, 11, 12])
+        self.assertEqual(a.dim, 7)
+        self.assertEqual(a.original_brightness, 50)  # clean_start
+        self.assertEqual(a.last_applied_brightness, 50)
+        self.assertEqual(a.rect, (0, 0, 100, 100))
+        self.assertTrue(a.primary)
+        b = state.monitors["b"]
+        self.assertEqual(b.values, [20, 21, 22])
+        self.assertEqual(b.dim, 5)
+        self.assertEqual(b.sbc_index, 1)
+
+    def test_missing_records_use_defaults(self):
+        state = AppState.from_config(
+            {"all": [70, 20, 60], "dim_all": 9},
+            [mon("a", sbc_index=None)],
+            current_brightness={},
+            first_run=True,
+        )
+        m = state.monitors["a"]
+        self.assertEqual(m.values, [70, 20, 60])
+        self.assertEqual(m.dim, 9)
+        self.assertIsNone(m.sbc_index)
+        self.assertIsNone(m.original_brightness)
+
+    def test_invalid_all_falls_back_to_user_then_default(self):
+        state = AppState.from_config(
+            {"all": [1, 2], "user": [40, 41, 42]}, [mon("a")],
+            current_brightness={})
+        self.assertEqual(state.all_values, [40, 41, 42])
+        state = AppState.from_config(
+            {"all": [1, 2], "user": [1, 2]}, [mon("a")],
+            current_brightness={})
+        self.assertEqual(state.all_values, [80, 10, 50])
+
+    def test_values_are_clamped(self):
+        state = AppState.from_config(
+            {"all": [150, -5, 50],
+             "monitors": {"a": {"values": [200, -1, "x"]}}},
+            [mon("a")], current_brightness={})
+        self.assertEqual(state.all_values, [100, 0, 50])
+        self.assertEqual(state.monitors["a"].values, [100, 0, 50])
+
+    def test_invalid_target_falls_back_to_all(self):
+        state = AppState.from_config(
+            {"target": "missing"}, [mon("a")], current_brightness={})
+        self.assertEqual(state.target, "all")
+
+    def test_original_bootstrap_from_saved_last(self):
+        raw = {
+            "clean_exit": False,
+            "original_brightness": {"a": 80},
+            "last_applied_brightness": {"a": 40},
+        }
+        state = AppState.from_config(
+            raw, [mon("a")], current_brightness={"a": 40})
+        self.assertEqual(state.monitors["a"].original_brightness, 80)
+        state = AppState.from_config(
+            raw, [mon("a")], current_brightness={"a": 55})
+        self.assertEqual(state.monitors["a"].original_brightness, 55)
+
+    def test_legacy_list_originals(self):
+        raw = {
+            "clean_exit": False,
+            "original_brightness": [80, 90],
+        }
+        state = AppState.from_config(
+            raw, [mon("a", sbc_index=0), mon("b", sbc_index=1)],
+            current_brightness={"a": None, "b": None})
+        self.assertEqual(state.monitors["a"].original_brightness, 80)
+        self.assertEqual(state.monitors["b"].original_brightness, 90)
+
+    def test_none_raw_and_non_mapping_entries(self):
+        state = AppState.from_config(
+            None, [None, {"key": ""}, mon("a")], current_brightness={})
+        self.assertEqual(state.order, ["a"])
+
+    def test_duplicate_keys_have_unique_order(self):
+        state = AppState.from_config(
+            {}, [mon("a", name="First"), mon("a", name="Second")],
+            current_brightness={})
+        self.assertEqual(state.order, ["a"])
+        self.assertEqual(len(state.monitors), 1)
+
+    def test_sbc_index_validation(self):
+        state = AppState.from_config(
+            {}, [mon("a", sbc_index=True), mon("b", sbc_index=-1)],
+            current_brightness={})
+        self.assertIsNone(state.monitors["a"].sbc_index)
+        self.assertIsNone(state.monitors["b"].sbc_index)
+
+
+class TestSelection(unittest.TestCase):
+    def _state(self):
+        return AppState.from_config(
+            {
+                "all": [50, 10, 50],
+                "monitors": {
+                    "a": {"values": [10, 20, 30]},
+                    "b": {"values": [40, 5, 60]},
+                },
+                "dim_monitors": {"a": 10, "b": 20},
+            },
+            [mon("a"), mon("b")],
+            current_brightness={},
+            first_run=True,
+        )
+
+    def test_all_uses_max_over_live(self):
+        state = self._state()
+        self.assertEqual(state.selection(), Selection(40, 20, 60, 20))
+        self.assertTrue(state.values_are_mixed(0))
+        self.assertTrue(state.values_are_mixed(1))
+        self.assertTrue(state.dim_is_mixed())
+
+    def test_single_target(self):
+        state = self._state()
+        state.target = "a"
+        self.assertEqual(state.selection(), Selection(10, 20, 30, 10))
+        self.assertFalse(state.values_are_mixed(0))
+        self.assertFalse(state.dim_is_mixed())
+
+    def test_offline_monitor_is_excluded(self):
+        state = self._state()
+        state.monitors["b"].online = False
+        self.assertEqual(state.selection(), Selection(10, 20, 30, 10))
+        self.assertEqual(state.live_keys(), {"a"})
+        state.target = "b"
+        self.assertEqual(state.selection(), Selection(50, 10, 50, 0))
+
+    def test_no_live_monitors_uses_all_values(self):
+        state = self._state()
+        for m in state.monitors.values():
+            m.online = False
+        self.assertEqual(state.selection(), Selection(50, 10, 50, 0))
+
+    def test_preset_active_property(self):
+        state = self._state()
+        self.assertFalse(state.preset_active)
+
+
+class TestToConfig(unittest.TestCase):
+    def test_roundtrip(self):
+        raw = {
+            "all": [70, 20, 60],
+            "monitors": {"a": {"name": "A", "values": [10, 11, 12]}},
+            "dim_all": 5,
+            "dim_monitors": {"a": 7},
+            "target": "a",
+            "original_brightness": {"a": 30},
+            "last_applied_brightness": {"a": 10},
+            "show_contrast": True,
+            "lang": "ru",
+            "theme": "dark",
+            "accent_color": "#43c85b",
+        }
+        state = AppState.from_config(
+            raw, [mon("a")], current_brightness={"a": 30}, first_run=True)
+        out = state.to_config(
+            {"lang": "ru", "theme": "dark", "accent_color": "#43c85b"},
+            clean_exit=True)
+        self.assertEqual(out["target"], "a")
+        self.assertEqual(out["all"], [70, 20, 60])
+        self.assertEqual(out["monitors"]["a"]["values"], [10, 11, 12])
+        self.assertEqual(out["dim_monitors"]["a"], 7)
+        self.assertEqual(out["original_brightness"]["a"], 30)
+        self.assertTrue(out["show_contrast"])
+        self.assertTrue(out["clean_exit"])
+        self.assertEqual(out["lang"], "ru")
+        self.assertEqual(out["mode"], "user")
+        state2 = AppState.from_config(
+            out, [mon("a")], current_brightness={"a": 30})
+        self.assertEqual(state2.target, "a")
+        self.assertEqual(state2.monitors["a"].values, [10, 11, 12])
+
+    def test_none_values_are_preserved(self):
+        state = AppState.from_config(
+            {"original_brightness": {"a": None}},
+            [mon("a")], current_brightness={"a": 30}, first_run=True)
+        out = state.to_config()
+        self.assertEqual(out["original_brightness"]["a"], 30)
+
+
+if __name__ == "__main__":
+    unittest.main()
