@@ -77,7 +77,7 @@ steps, and `docs/architecture/REFACTOR-STATUS.md` for the current checkpoint.
 python -m unittest discover -s tests -p "test_*.py" -v
 ```
 
-The suite currently has 172 tests (pure state/refresh/enumerate/settings/
+The suite currently has 174 tests (pure state/refresh/enumerate/settings/
 gamma/brightness/winapi/dimming helpers plus fakes). On Windows you can also run
 `tests\run-tests.ps1`; CI runs the same commands on `windows-latest`.
 

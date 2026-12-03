@@ -25,11 +25,12 @@
 | `01962ee` | 3e: `eyedim_dimming.DimController` |
 | `7704a0c` | 3f (частично): `restore_brightness` в `eyedim_brightness` |
 | `b6aa521` | 3f (частично): `VcpWriter` в `eyedim_brightness` |
+| `7ff3fa2` | cleanup: `monitor_values` → `MonitorValuesMap` |
 
 Проверки на момент чекпоинта:
 
 - `python -m py_compile` всех модулей — OK.
-- `python -m unittest discover -s tests -p "test_*.py"` — **172/172 OK**.
+- `python -m unittest discover -s tests -p "test_*.py"` — **174/174 OK**.
 - PyInstaller `--onedir` собирается, все `eyedim_*` модули в архиве.
 - Live smoke на двух iiyama: старт, popup/tray, set brightness/night/dim, target, refresh,
   offline-монитор, save; после quit яркость 16/16, гамма нейтральна.
@@ -52,9 +53,8 @@
    - `eyedim_ui/` — popup, sliders, color picker, about, mini-map, panel test;
    - `eyedim_tray.py` — pystray;
    - `eyedim_app.py` с `main()`; `eyedim.pyw` — тонкий entry point.
-3. **5. Уборка**: убрать legacy-алиасы (`monitor_values`/`DimMap`-обёртки, если
-   получится), обновить README (частично сделано), CI/чек-лист (добавлены
-   `.github/workflows/tests.yml` и `tests/run-tests.ps1`).
+3. **5. Уборка**: `monitor_values` уже live-view; остались legacy-обёртки/алиасы,
+   если получится убрать; README/CI уже обновлены.
 
 ## Известные nits
 
