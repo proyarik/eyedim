@@ -233,7 +233,7 @@ try:
 except Exception:
     pass
 
-APP_VERSION = "v2.3.12"
+APP_VERSION = "v2.3.13"
 DONATE_URL = "https://your-donation-link.com"
 PROJECT_URL = "https://proyarik.github.io/eyedim/"
 
@@ -918,6 +918,7 @@ _mouse_watch_job = None
 _mouse_watch_armed = False
 _mouse_was_down = False
 _color_focus_job = None
+_color_opened_at = 0.0
 _popup_opened_at = 0.0
 _last_popup_close_at = 0.0
 panel_test_windows = []
@@ -2679,6 +2680,12 @@ def _mouse_watch_check():
             hwnd = _user32.WindowFromPoint(pt)
             popup_hwnd = _dim_root_hwnd(popup_window) or popup_window.winfo_id()
             if color_picker_window is not None:
+                # The click that opened the Color window is still inside the
+                # popup; ignore that initiating click (and short follow-ups).
+                if time.monotonic() - _color_opened_at < 0.35:
+                    _mouse_was_down = down
+                    _mouse_watch_job = root_window.after(70, _mouse_watch_check)
+                    return
                 color_hwnd = _dim_root_hwnd(color_picker_window) or color_picker_window.winfo_id()
                 if _hwnd_inside(hwnd, color_hwnd):
                     _mouse_was_down = down
@@ -2821,7 +2828,7 @@ def open_color_picker():
     ui_call(_show_color_picker_ui)
 
 def _show_color_picker_ui():
-    global color_picker_window, _picking_color
+    global color_picker_window, _picking_color, _color_opened_at
     if color_picker_window is not None:
         try:
             color_picker_window.focus_force()
@@ -3354,6 +3361,7 @@ def _show_color_picker_ui():
 
     win.deiconify()
     win.focus_force()
+    _color_opened_at = time.monotonic()
 
 _qr_cache = None
 
