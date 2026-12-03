@@ -115,7 +115,7 @@ try:
 except Exception:
     pass
 
-APP_VERSION = "v2.3.3"
+APP_VERSION = "v2.3.4"
 DONATE_URL = "https://your-donation-link.com"
 PROJECT_URL = "https://proyarik.github.io/eyedim/"
 
@@ -690,6 +690,8 @@ about_window = None
 test_launcher_window = None
 _tray_icon_added = None
 _popup_close_job = None
+_popup_watch_job = None
+_color_focus_job = None
 _popup_opened_at = 0.0
 _last_popup_close_at = 0.0
 panel_test_windows = []
@@ -2156,7 +2158,13 @@ def _extract_hex_code(raw_text):
     return ("#" + m.group(1)).lower()
 
 def close_color_picker():
-    global color_picker_window, _picking_color
+    global color_picker_window, _picking_color, _color_focus_job
+    if _color_focus_job is not None:
+        try:
+            root_window.after_cancel(_color_focus_job)
+        except Exception:
+            pass
+        _color_focus_job = None
     _picking_color = False
     _set_dim_suppressed(False)
     win = color_picker_window
@@ -2197,10 +2205,46 @@ def _schedule_popup_autoclose():
     _cancel_popup_autoclose()
     _popup_close_job = root_window.after(160, _popup_autoclose_check)
 
+def _cancel_popup_watch():
+    global _popup_watch_job
+    if _popup_watch_job is not None:
+        try:
+            root_window.after_cancel(_popup_watch_job)
+        except Exception:
+            pass
+        _popup_watch_job = None
+
+def _popup_watch_check():
+    global _popup_watch_job
+    _popup_watch_job = None
+    if popup_window is None:
+        return
+    if color_picker_window is not None:
+        _popup_watch_job = root_window.after(180, _popup_watch_check)
+        return
+    if time.monotonic() - _popup_opened_at < 0.5:
+        _popup_watch_job = root_window.after(180, _popup_watch_check)
+        return
+    try:
+        hwnd = _dim_root_hwnd(popup_window) or popup_window.winfo_id()
+        fg = ctypes.windll.user32.GetForegroundWindow()
+        if fg and (fg == hwnd or ctypes.windll.user32.GetAncestor(fg, 2) == hwnd):
+            _popup_watch_job = root_window.after(180, _popup_watch_check)
+            return
+    except Exception:
+        pass
+    close_popup()
+
+def _start_popup_watch():
+    global _popup_watch_job
+    _cancel_popup_watch()
+    _popup_watch_job = root_window.after(200, _popup_watch_check)
+
 def close_popup():
     global popup_window, brightness_slider_ref, night_slider_ref, contrast_slider_ref
     global _last_popup_close_at
     _cancel_popup_autoclose()
+    _cancel_popup_watch()
     _last_popup_close_at = time.monotonic()
     _hide_tooltip()
     global brightness_label_ref, night_label_ref, contrast_label_ref
@@ -2808,6 +2852,51 @@ def _show_color_picker_ui():
     win.protocol("WM_DELETE_WINDOW", dismiss_without_apply)
     win.bind("<Escape>", dismiss_without_apply)
     win.bind("<Return>", lambda e: None if e.widget is hex_entry else apply_and_close(e))
+
+    def _check_color_focus():
+        global _color_focus_job
+        _color_focus_job = None
+        if color_picker_window is not win:
+            return
+        if state["sampling"]:
+            return
+        try:
+            color_hwnd = _dim_root_hwnd(win) or win.winfo_id()
+            fg = ctypes.windll.user32.GetForegroundWindow()
+            if fg and (fg == color_hwnd or ctypes.windll.user32.GetAncestor(fg, 2) == color_hwnd):
+                return
+            if popup_window is not None:
+                popup_hwnd = _dim_root_hwnd(popup_window) or popup_window.winfo_id()
+                if fg and (fg == popup_hwnd or ctypes.windll.user32.GetAncestor(fg, 2) == popup_hwnd):
+                    close_color_picker()
+                    popup_window.focus_force()
+                    return
+        except Exception:
+            pass
+        close_color_picker()
+
+    def _on_color_focus_out(e):
+        global _color_focus_job
+        if state["sampling"]:
+            return
+        if _color_focus_job is not None:
+            try:
+                root_window.after_cancel(_color_focus_job)
+            except Exception:
+                pass
+        _color_focus_job = root_window.after(140, _check_color_focus)
+
+    def _cancel_color_focus():
+        global _color_focus_job
+        if _color_focus_job is not None:
+            try:
+                root_window.after_cancel(_color_focus_job)
+            except Exception:
+                pass
+            _color_focus_job = None
+
+    win.bind("<FocusOut>", _on_color_focus_out, add="+")
+    win.bind("<FocusIn>", lambda e: _cancel_color_focus(), add="+")
     win.deiconify()
     win.focus_force()
 
@@ -3994,13 +4083,13 @@ def _show_popup_ui():
         _schedule_popup_autoclose()
 
     win.bind("<FocusIn>", lambda e: _cancel_popup_autoclose())
-    win.bind("<FocusOut>", on_popup_focus_out)
     _refresh_target_ui()
     update_popup_labels_and_sliders()
     _popup_opened_at = time.monotonic()
     win.focus_force()
     _raise_popup_above_dim()
     _fade_in_window(win)
+    _start_popup_watch()
 
 PANEL_TEST_SOLIDS = [(0, 0, 0), (255, 255, 255), (255, 0, 0),
                      (0, 255, 0), (0, 0, 255), (128, 128, 128)]
