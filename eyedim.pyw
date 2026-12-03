@@ -670,37 +670,16 @@ def save_config(clean_exit=False):
     if _exiting and not clean_exit:
         return
     with _monitor_lock:
-        monitor_values_snapshot = {key: list(vals) for key, vals in monitor_values.items()}
-        monitor_by_key_snapshot = dict(MONITOR_BY_KEY)
-        dim_values_snapshot = dict(dim_values)
-        original_snapshot = dict(original_brightness)
-        last_applied_snapshot = dict(last_applied_brightness)
-        target_snapshot = state.target
-        all_snapshot = list(all_values)
-        dim_all_snapshot = int(state.dim_all)
-        preset_active_snapshot = bool(preset_active)
-        show_contrast_snapshot = bool(state.show_contrast)
-    data = {
-        "mode": "default" if preset_active_snapshot else "user",
-        "target": target_snapshot,
-        "all": all_snapshot,
-        "user": list(all_snapshot),
-        "monitors": {
-            key: {"name": monitor_by_key_snapshot.get(key, {}).get("name", ""),
-                  "values": list(vals)}
-            for key, vals in monitor_values_snapshot.items()
-        },
-        "lang": LANG,
-        "theme": THEME,
-        "accent_color": accent_color,
-        "color_history": color_history,
-        "show_contrast": show_contrast_snapshot,
-        "dim_all": dim_all_snapshot,
-        "dim_monitors": {key: int(val) for key, val in dim_values_snapshot.items()},
-        "original_brightness": original_snapshot,
-        "last_applied_brightness": last_applied_snapshot,
-        "clean_exit": clean_exit,
-    }
+        data = state.to_config(
+            {
+                "lang": LANG,
+                "theme": THEME,
+                "accent_color": accent_color,
+                "color_history": color_history,
+            },
+            clean_exit=clean_exit,
+            preset_active=preset_active,
+        )
     last_error = None
     for attempt in range(2):
         try:

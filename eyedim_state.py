@@ -321,10 +321,12 @@ class AppState:
         return state
 
     def to_config(self, preferences: Mapping[str, Any] | None = None,
-                  clean_exit: bool = False) -> dict[str, Any]:
+                  clean_exit: bool = False,
+                  preset_active: bool | None = None) -> dict[str, Any]:
         prefs = dict(preferences or {})
+        active = self.preset_active if preset_active is None else preset_active
         data: dict[str, Any] = {
-            "mode": "default" if self.preset_active else "user",
+            "mode": "default" if active else "user",
             "target": self.target,
             "all": list(self.all_values),
             "user": list(self.all_values),

@@ -5,7 +5,7 @@
 startup/runtime state принадлежит `AppState`, `current_*`/`target`-глобалы удалены,
 UI читает `state.selection()`/`state.target`. Добавлены `tests/fakes.py`,
 `tests/test_monitors.py`, `tests/test_refresh.py`, `tests/test_state.py`;
-всего 123 теста. Этапы 2f–5 ниже остаются планом.
+всего 124 теста. Этапы 2f–5 ниже остаются планом.
 Основание: замечания 3.1–3.2 из `test/Eyedim_замечания_chatgpt_2.txt` и текущая практика
 поддержки `eyedim.pyw` (5 200 строк, один файл; на момент начала было 27 unit-тестов
 только для чистых функций).
@@ -626,7 +626,7 @@ Definition of done для каждого этапа:
    python -m py_compile eyedim.pyw eyedim_core.py eyedim_monitors.py eyedim_refresh.py
    python -m unittest discover -s tests -p "test_*.py" -v
    ```
-   Всего на момент этапа 1 — 86 тестов (с этапами 2a-ii/2e — 123).
+   Всего на момент этапа 1 — 86 тестов (с этапами 2a-ii/2e/state-save — 124).
 6. Live-проба: копия приложения с таймером `refresh_monitors()` на двух мониторах —
    refresh завершился без исключений, `original_brightness` перечитан (16/16),
    приложение корректно вышло.
@@ -660,12 +660,13 @@ Definition of done для каждого этапа:
 `state.dim_all` и `state.show_contrast` теперь единственный источник; `dim_values` —
 `DimMap`, `original_brightness`/`last_applied_brightness` — `OriginalMap`/`LastAppliedMap`
 с поддержкой orphan-ключей. 2e: `current_brightness/night_light/contrast/dim` и
-`target`-глобалы удалены; UI/трей/слайдеры читают `state.selection()` и
-`state.target`. Runtime-мутации всех полей идут через state.
+`target`-глобалы удалены; UI/трей/слайдеры читают `state.selection()` и `state.target`. `save_config` сериализует состояние через
+`AppState.to_config` (включая orphans и `preset_active`), UI-настройки передаются
+отдельным preferences-словарём. Runtime-мутации всех полей идут через state.
 
 Проверка: 20 000 случайных конфигов/мониторов/current brightness (включая
 невалидные компоненты `values`) — проекция `AppState` совпала со старой
 реализацией по all/monitors/target/dims/original/last/show_contrast.
 Защитное отличие: `monitors`-записи без `Mapping`/`key` пропускаются, в живом
-приложении такие записи недостижимы. `tests/test_state.py` — 37 тестов.
-Всего 123 теста.
+приложении такие записи недостижимы. `tests/test_state.py` — 38 тестов.
+Всего 124 теста.

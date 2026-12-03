@@ -462,6 +462,13 @@ class TestToConfig(unittest.TestCase):
         out = state.to_config()
         self.assertEqual(out["original_brightness"]["a"], 30)
 
+    def test_preset_active_override(self):
+        state = AppState.from_config(
+            {}, [mon("a")], current_brightness={})
+        self.assertEqual(state.to_config()["mode"], "user")
+        self.assertEqual(
+            state.to_config(preset_active=True)["mode"], "default")
+
 
 if __name__ == "__main__":
     unittest.main()
