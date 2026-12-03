@@ -133,6 +133,7 @@ _gdi32 = _load_windll("gdi32")
 _kernel32 = _load_windll("kernel32")
 _shell32 = _load_windll("shell32")
 _dxva2 = _load_windll("dxva2")
+_dwmapi = _load_windll("dwmapi")
 
 # --- WINAPI PROTOTYPES (64-bit safe) ---
 _winapi_error = None
@@ -182,6 +183,10 @@ def _init_winapi():
         _user32.GetMonitorInfoW.restype = wintypes.BOOL
         _user32.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
         _user32.UnregisterHotKey.restype = wintypes.BOOL
+        if _dwmapi is not None:
+            _dwmapi.DwmSetWindowAttribute.argtypes = [
+                wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+            _dwmapi.DwmSetWindowAttribute.restype = ctypes.c_long
     except Exception as exc:
         _winapi_error = exc
         try:
@@ -225,7 +230,7 @@ try:
 except Exception:
     pass
 
-APP_VERSION = "v2.3.9"
+APP_VERSION = "v2.3.10"
 DONATE_URL = "https://your-donation-link.com"
 PROJECT_URL = "https://proyarik.github.io/eyedim/"
 
@@ -335,7 +340,7 @@ def _apply_theme(name):
 
 def _apply_dark_titlebar(hwnd):
     try:
-        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+        _dwmapi.DwmSetWindowAttribute(
             hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE,
             ctypes.byref(ctypes.c_int(1 if DARK_TITLE else 0)),
             ctypes.sizeof(ctypes.c_int))
@@ -829,6 +834,7 @@ for _m in MONITORS:
         _cur if isinstance(_cur, int) else _valid_original_brightness(_saved_last_applied.get(_key)))
 
 _reapply_timer = None
+_watcher_hwnd = None
 mode_btn_redraw_ref = None
 palette_btn_redraw_ref = None
 color_picker_window = None
@@ -2825,7 +2831,7 @@ def _show_color_picker_ui():
         hwnd = _user32.GetParent(win.winfo_id())
         if not hwnd:
             hwnd = win.winfo_id()
-        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+        _dwmapi.DwmSetWindowAttribute(
             hwnd, DWMWA_WINDOW_CORNER_PREFERENCE,
             ctypes.byref(ctypes.c_int(2)), ctypes.sizeof(ctypes.c_int))
         _apply_dark_titlebar(hwnd)
@@ -3341,7 +3347,7 @@ def _show_about_ui():
         hwnd = _user32.GetParent(win.winfo_id())
         if not hwnd:
             hwnd = win.winfo_id()
-        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+        _dwmapi.DwmSetWindowAttribute(
             hwnd, DWMWA_WINDOW_CORNER_PREFERENCE,
             ctypes.byref(ctypes.c_int(2)), ctypes.sizeof(ctypes.c_int))
         _apply_dark_titlebar(hwnd)
@@ -4125,7 +4131,7 @@ def _show_popup_ui():
         hwnd = _user32.GetParent(win.winfo_id())
         if not hwnd:
             hwnd = win.winfo_id()
-        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+        _dwmapi.DwmSetWindowAttribute(
             hwnd, DWMWA_WINDOW_CORNER_PREFERENCE,
             ctypes.byref(ctypes.c_int(2)), ctypes.sizeof(ctypes.c_int))
     except Exception:
@@ -4656,7 +4662,6 @@ _LowLevelMouseProc = ctypes.WINFUNCTYPE(wintypes.LPARAM, ctypes.c_int,
 _wheel_tid = None
 _wheel_armed = False
 _wheel_timer_failed = False
-_watcher_hwnd = None
 
 def _wheel_apply(steps):
     if _shutting_down.is_set() or steps == 0:
@@ -4790,9 +4795,10 @@ def _wheel_thread_main(ready):
                 _wheel_armed = True
             elif msg.message == WM_TIMER:
                 if hook is not None:
-                    if _shutting_down.is_set() or not icon_rect():
-                        disarm()
-                    elif not cursor_inside():
+                    # Refresh the rect only when the shell can still locate
+                    # the icon; otherwise keep the cursor-based fallback.
+                    icon_rect()
+                    if _shutting_down.is_set() or not cursor_inside():
                         disarm()
             elif msg.message == WM_APP_WHEEL_STEP:
                 steps = ctypes.c_int(msg.wParam & 0xFFFFFFFF).value
