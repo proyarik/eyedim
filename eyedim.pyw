@@ -115,7 +115,7 @@ try:
 except Exception:
     pass
 
-APP_VERSION = "v2.3.2"
+APP_VERSION = "v2.3.3"
 DONATE_URL = "https://your-donation-link.com"
 PROJECT_URL = "https://proyarik.github.io/eyedim/"
 
@@ -689,6 +689,9 @@ popup_window = None
 about_window = None
 test_launcher_window = None
 _tray_icon_added = None
+_popup_close_job = None
+_popup_opened_at = 0.0
+_last_popup_close_at = 0.0
 panel_test_windows = []
 tray_icon_ref = None
 brightness_slider_ref = None
@@ -2168,8 +2171,37 @@ def close_color_picker():
         except Exception:
             pass
 
+def _cancel_popup_autoclose():
+    global _popup_close_job
+    if _popup_close_job is not None:
+        try:
+            root_window.after_cancel(_popup_close_job)
+        except Exception:
+            pass
+        _popup_close_job = None
+
+def _popup_autoclose_check():
+    global _popup_close_job
+    _popup_close_job = None
+    if popup_window is None:
+        return
+    if _picking_color or color_picker_window is not None:
+        return
+    if time.monotonic() - _popup_opened_at < 0.5:
+        _popup_close_job = root_window.after(120, _popup_autoclose_check)
+        return
+    close_popup()
+
+def _schedule_popup_autoclose():
+    global _popup_close_job
+    _cancel_popup_autoclose()
+    _popup_close_job = root_window.after(160, _popup_autoclose_check)
+
 def close_popup():
     global popup_window, brightness_slider_ref, night_slider_ref, contrast_slider_ref
+    global _last_popup_close_at
+    _cancel_popup_autoclose()
+    _last_popup_close_at = time.monotonic()
     _hide_tooltip()
     global brightness_label_ref, night_label_ref, contrast_label_ref
     global mode_btn_redraw_ref, palette_btn_redraw_ref
@@ -3714,8 +3746,11 @@ def _show_popup_ui():
     global mini_map_canvas_ref, target_name_ref, target_sub_ref, all_link_ref
     global _popup_refresh_ref, _popup_icons_ref
     global dim_slider_ref, dim_label_ref
+    global _popup_opened_at
     if popup_window is not None:
         close_popup()
+        return
+    if time.monotonic() - _last_popup_close_at < 0.3:
         return
 
     close_about()
@@ -3956,11 +3991,13 @@ def _show_popup_ui():
     def on_popup_focus_out(e):
         if _picking_color or color_picker_window is not None:
             return
-        close_popup()
+        _schedule_popup_autoclose()
 
+    win.bind("<FocusIn>", lambda e: _cancel_popup_autoclose())
     win.bind("<FocusOut>", on_popup_focus_out)
     _refresh_target_ui()
     update_popup_labels_and_sliders()
+    _popup_opened_at = time.monotonic()
     win.focus_force()
     _raise_popup_above_dim()
     _fade_in_window(win)
@@ -4465,7 +4502,7 @@ def _log_tray_state():
         _tray_debug(f"visible-check error {e!r}")
 
 def _tray_fallback_check():
-    if _tray_icon_added is not True:
+    if _tray_icon_added is not True and "--show" not in sys.argv:
         _tray_debug(f"tray add result={_tray_icon_added!r}; showing test launcher")
         _show_test_launcher()
 
