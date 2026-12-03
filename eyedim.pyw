@@ -102,7 +102,7 @@ from eyedim_core import (
     monitor_gamma_pair,
     plan_brightness_restore,
 )
-from eyedim_brightness import advance_brightness
+from eyedim_brightness import advance_brightness, restore_brightness
 from eyedim_dimming import DimController
 from eyedim_gamma import apply_gamma_pairs
 from eyedim_winapi import Win32GammaApi
@@ -1606,46 +1606,12 @@ def restore_original_brightness(timeout=5.0):
         _tray_debug("restore: nothing restorable (missing/ambiguous monitors)")
         return False
 
-    restored = []
-    failed = []
-    done = threading.Event()
-
-    def work():
-        deadline = time.monotonic() + timeout
-        for key, idx, value in plan:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                failed.append(key)
-                continue
-            if not _display_io_lock.acquire(timeout=min(2.0, remaining)):
-                _tray_debug(f"restore: display busy for {key}")
-                failed.append(key)
-                continue
-            try:
-                sbc.set_brightness(int(value), display=idx)
-                restored.append(key)
-            except Exception:
-                _tray_debug(f"restore: set_brightness failed for {key} idx={idx}")
-                failed.append(key)
-            finally:
-                try:
-                    _display_io_lock.release()
-                except Exception:
-                    pass
-        done.set()
-
-    th = threading.Thread(target=work, daemon=True)
-    th.start()
-    if not done.wait(timeout + 1.0):
-        _tray_debug(
-            f"restore: timeout; restored={len(restored)}/{len(plan)}")
-        return False
-    if failed:
-        _tray_debug(
-            f"restore: incomplete; restored={len(restored)}/{len(plan)} "
-            f"failed={failed}")
-        return False
-    return True
+    return restore_brightness(
+        plan,
+        lambda value, idx: sbc.set_brightness(int(value), display=idx),
+        _display_io_lock,
+        timeout,
+        _tray_debug)
 
 REAPPLY_DELAYS = (1.5, 5.0)
 _monitors_dirty = threading.Event()

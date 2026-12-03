@@ -6,7 +6,11 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from eyedim_brightness import advance_brightness, spring_step  # noqa: E402
+from eyedim_brightness import (  # noqa: E402
+    advance_brightness,
+    restore_brightness,
+    spring_step,
+)
 
 
 class TestSpringStep(unittest.TestCase):
@@ -48,6 +52,59 @@ class TestAdvanceBrightness(unittest.TestCase):
         self.assertGreaterEqual(value, 0)
         self.assertLessEqual(value, 100)
         self.assertGreater(p, 0)
+
+
+class FakeLock:
+    def __init__(self, available=True):
+        self.available = available
+        self.acquired = 0
+        self.released = 0
+
+    def acquire(self, timeout=None):
+        if self.available:
+            self.acquired += 1
+            return True
+        return False
+
+    def release(self):
+        self.released += 1
+
+
+class TestRestoreBrightness(unittest.TestCase):
+    def test_restores_all(self):
+        calls = []
+        lock = FakeLock()
+        ok = restore_brightness(
+            [("a", 0, 10), ("b", 1, 20)],
+            lambda value, idx: calls.append((value, idx)),
+            lock)
+        self.assertTrue(ok)
+        self.assertEqual(calls, [(10, 0), (20, 1)])
+        self.assertEqual(lock.acquired, 2)
+        self.assertEqual(lock.released, 2)
+
+    def test_write_failure_returns_false_and_logs(self):
+        logged = []
+        lock = FakeLock()
+
+        def write(value, idx):
+            raise OSError("ddc")
+
+        self.assertFalse(restore_brightness(
+            [("a", 0, 10)], write, lock, logger=logged.append))
+        self.assertTrue(logged)
+        self.assertEqual(lock.released, 1)
+
+    def test_busy_lock_returns_false(self):
+        calls = []
+        lock = FakeLock(available=False)
+        self.assertFalse(restore_brightness(
+            [("a", 0, 10)], lambda v, i: calls.append(v), lock))
+        self.assertEqual(calls, [])
+        self.assertEqual(lock.acquired, 0)
+
+    def test_empty_plan_is_true(self):
+        self.assertTrue(restore_brightness([], lambda v, i: None, FakeLock()))
 
 
 if __name__ == "__main__":

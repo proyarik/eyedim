@@ -9,7 +9,7 @@
 мониторы сохраняются как `online=False`. Добавлены `tests/fakes.py`,
 `tests/test_monitors.py`, `tests/test_refresh.py`, `tests/test_state.py`,
 `tests/test_settings.py`, `tests/test_gamma.py`, `tests/test_brightness.py`,
-`tests/test_winapi.py`, `tests/test_dimming.py`; всего 163 теста.
+`tests/test_winapi.py`, `tests/test_dimming.py`; всего 167 тестов.
 Остальные сервисы/UI (3f–5) ниже — план.
 Основание: замечания 3.1–3.2 из `test/Eyedim_замечания_chatgpt_2.txt` и текущая практика
 поддержки `eyedim.pyw` (5 200 строк, один файл; на момент начала было 27 unit-тестов
@@ -631,7 +631,7 @@ Definition of done для каждого этапа:
    python -m py_compile eyedim.pyw eyedim_core.py eyedim_monitors.py eyedim_refresh.py
    python -m unittest discover -s tests -p "test_*.py" -v
    ```
-   Всего на момент этапа 1 — 86 тестов (с этапами 2a-ii/2e/2f/3a–3e — 163).
+   Всего на момент этапа 1 — 86 тестов (с этапами 2a-ii/2e/2f/3a–3f — 167).
 6. Live-проба: копия приложения с таймером `refresh_monitors()` на двух мониторах —
    refresh завершился без исключений, `original_brightness` перечитан (16/16),
    приложение корректно вышло.
@@ -682,7 +682,8 @@ values/dim/original/last сохраняются и переживают save/res
 worker использует её вместо inline-формул. 3d: `eyedim_winapi.Win32GammaApi`
 с инъекцией `win32gui`/`gdi32`; CreateDC fallback и ramp-вызов тестируются фейком.
 3e: `eyedim_dimming.DimController` владеет окнами оверлеев; Tk-фабрика,
-click-through и root-hwnd инжектируются.
+click-through и root-hwnd инжектируются. 3f (частично): `restore_brightness`
+вынесен в `eyedim_brightness` с инъекцией write/lock; worker-loop пока в app.
 
 Проверка: 20 000 случайных конфигов/мониторов/current brightness (включая
 невалидные компоненты `values`) — проекция `AppState` совпала со старой
@@ -690,5 +691,5 @@ click-through и root-hwnd инжектируются.
 Защитное отличие: `monitors`-записи без `Mapping`/`key` пропускаются, в живом
 приложении такие записи недостижимы. `tests/test_state.py` — 40 тестов,
 `tests/test_refresh.py` — 27, `tests/test_settings.py` — 10,
-`tests/test_gamma.py` — 6, `tests/test_brightness.py` — 7, `tests/test_winapi.py` — 5, `tests/test_dimming.py` — 6.
-Всего 163 теста.
+`tests/test_gamma.py` — 6, `tests/test_brightness.py` — 7, `tests/test_winapi.py` — 5, `tests/test_dimming.py` — 6,
+`tests/test_brightness.py` — 11. Всего 167 тестов.
