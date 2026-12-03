@@ -105,6 +105,7 @@ from eyedim_core import (
 )
 from eyedim_brightness import advance_brightness
 from eyedim_gamma import apply_gamma_pairs
+from eyedim_winapi import Win32GammaApi
 from eyedim_monitors import (
     enumerate_monitor_dicts,
     enumerate_monitor_snapshot,
@@ -1156,31 +1157,7 @@ def update_popup_labels_and_sliders():
     if palette_btn_redraw_ref:
         palette_btn_redraw_ref()
 
-class _Win32GammaApi:
-    def create_dc(self, device):
-        hdc = None
-        try:
-            hdc = win32gui.CreateDC("DISPLAY", device, None)
-        except Exception:
-            hdc = None
-        if not hdc:
-            # Compatibility fallback for systems/drivers where only the
-            # legacy call form returns a usable display DC.
-            try:
-                hdc = win32gui.CreateDC(device, device, None)
-            except Exception:
-                hdc = None
-        return hdc
-
-    def set_ramp(self, hdc, ramp_bytes):
-        ramp = (ctypes.c_ushort * 768).from_buffer_copy(ramp_bytes)
-        return bool(_gdi32.SetDeviceGammaRamp(int(hdc), ramp))
-
-    def delete_dc(self, hdc):
-        win32gui.DeleteDC(hdc)
-
-
-_win32_gamma_api = _Win32GammaApi()
+_win32_gamma_api = Win32GammaApi(win32gui, _gdi32)
 
 def apply_gamma_values(values):
     """values: {monitor_key: (night_light, contrast)}"""
