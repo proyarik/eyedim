@@ -1,4 +1,4 @@
-# Статус рефакторинга Eyedim — чекпоинт 2026-12-04 02:20 MSK
+# Статус рефакторинга Eyedim — чекпоинт 2026-12-04 02:47 MSK
 
 ## Что сделано и закоммичено
 
@@ -9,53 +9,59 @@
 | `88bcba1` | этап 1: `eyedim_refresh.py`, `plan_refresh`, revision-guard |
 | `f6dbf9b` | этап 2: модель `AppState`/`MonitorState`, config parsing |
 | `ab9a310` | 2a-i: startup-парсинг через `AppState.from_config` |
-| `4d6c9ba` | 2a-ii-1: `monitor_values`/`all_values` — алиасы state; metadata refresh |
+| `4d6c9ba` | 2a-ii-1: values/all_values — алиасы state; metadata refresh |
 | `604459a` | 2a-ii-2: per-monitor dim через `DimMap` |
 | `db9f3cc` | 2a-ii-3: `OriginalMap`/`LastAppliedMap`, orphan-ключи |
-| `41a3c83` | 2a-ii-4: `dim_all`/`show_contrast` — только в state |
+| `41a3c83` | 2a-ii-4: `dim_all`/`show_contrast` в state |
+| `0d75636` | 2e: удалены `current_*`/`target`-глобалы |
+| `1848036` | 2f: offline-мониторы сохраняются в state/config |
+| `d11781a` | `save_config` через `AppState.to_config` |
+| `bf7f8c6` | 3a: `eyedim_settings.py` |
+| `2a2d8f1` | 3b: `eyedim_gamma.apply_gamma_pairs` |
+| `511089d` | 2b: brightness worker читает state, `desired_values` удалён |
+| `3fe66b2` | 2c: gamma snapshots из online state |
+| `72ddee8` | 3c: `eyedim_brightness.spring_step`/`advance_brightness` |
+| `660209e` | 3d: `eyedim_winapi.Win32GammaApi` |
 
 Проверки на момент чекпоинта:
 
-- `python -m py_compile eyedim.pyw eyedim_core.py eyedim_monitors.py eyedim_refresh.py eyedim_state.py` — OK.
-- `python -m unittest discover -s tests -p "test_*.py"` — **123/123 OK**.
-- PyInstaller `--onedir` собирается, `eyedim_monitors`/`eyedim_refresh`/`eyedim_state`/`eyedim_core` в архиве.
-- Live smoke на двух iiyama: старт, трей, dim/original/last пробы; после quit яркость 16/16, гамма нейтральна.
-- Агент-ревьюер проверял каждый подэтап; блокеры F1 (fallback values, orphan roundtrip, stale metadata) исправлены и перепроверены.
+- `python -m py_compile` всех модулей — OK.
+- `python -m unittest discover -s tests -p "test_*.py"` — **157/157 OK**.
+- PyInstaller `--onedir` собирается, все `eyedim_*` модули в архиве.
+- Live smoke на двух iiyama: старт, popup/tray, set brightness/night/dim, target, refresh,
+  offline-монитор, save; после quit яркость 16/16, гамма нейтральна.
+- Агент-ревьюер проверял каждый подэтап; блокеры (stale metadata, orphan roundtrip,
+  `DimMap` offline lookup, temp leak, worker stale `p`) исправлены и перепроверены.
 
 ## Где сейчас state
 
-`AppState` — источник истины для:
-
-- per-monitor values (`monitor_values` — алиасы списков);
-- `all_values`;
-- per-monitor dim (`DimMap`);
-- `original_brightness`/`last_applied_brightness` (`OriginalMap`/`LastAppliedMap`, orphan-ключи);
-- `dim_all`, `show_contrast`;
-- target (синхронизируется; пока остаётся глобальным зеркалом).
-
-`current_*`/`target`-глобал и UI-кэши ещё не удалены — это следующий подэтап 2e.
+`AppState` — источник истины для values/all_values, per-monitor dim, original/last
+(с orphan-ключами), target, `dim_all`, `show_contrast`, `online`-флагов.
+`current_*`/`target`-глобалы удалены; UI/tray/popup используют `state.selection()`/
+`state.target`. `monitor_values`/`DimMap(online_only=True)`/`MONITORS` — только online;
+`save_config`/`to_config` пишут все мониторы, включая offline.
 
 ## Что осталось
 
-1. **2e**: заменить `current_brightness/night_light/contrast/dim` и `target`-зеркало на
-   `state.selection()`/`state.target`; popup/mini-map/tray читают state. После этого
-   убрать `current_*` и глобальный `target`.
-2. **2f**: offline-мониторы: `online=False` вместо удаления из `refresh`, сохранение
-   values/dim/original для отключённых, возврат при переподключении; `target_values`
-   только по online.
-3. **3**: вынести `settings`, `gamma`, `brightness`, `dimming`, `winapi` в модули;
-   добавить тесты планировщиков, hardware — ручной чек-лист.
-4. **4**: вынести UI/popup/color picker/about/panel test, tray, `eyedim_app.main()`;
-   `eyedim.pyw` — тонкий entry point.
-5. **5**: убрать legacy-алиасы, обновить README, добавить CI (py_compile + unittest).
+1. **3e. Dimming/overlays**: вынести `_dim_windows`/`_apply_dim_overlays`/геометрию
+   оверлеев в `eyedim_dimming.py` (Tk-часть — с осторожностью).
+2. **3f. Brightness worker**: вынести spring/VCP/retry loop в `eyedim_brightness.py`
+   с инъекцией `sbc`/VCP; сейчас вынесена только математика.
+3. **4. UI/tray/app**:
+   - `eyedim_ui/` — popup, sliders, color picker, about, mini-map, panel test;
+   - `eyedim_tray.py` — pystray;
+   - `eyedim_app.py` с `main()`; `eyedim.pyw` — тонкий entry point.
+4. **5. Уборка**: убрать legacy-алиасы (`monitor_values`/`DimMap`-обёртки, если
+   получится), обновить README (частично сделано), CI/чек-лист (добавлены
+   `.github/workflows/tests.yml` и `tests/run-tests.ps1`).
 
 ## Известные nits
 
-- `DimMap.__delitem__` удаляет `MonitorState` — не используется; семантика несимметрична.
-- `set_original_map`/`set_last_applied_map` не чистят live-поля при частичном mapping
-  (app передаёт полный outcome — ок).
-- `target` — глобальное зеркало до 2e.
-- App-level alias/refresh тесты — только live-проба/harness, unit-тестов нет.
+- `DimMap.__delitem__` удаляет `MonitorState`; app не использует.
+- `set_original_map`/`set_last_applied_map` не чистят live-поля при частичном mapping.
+- `enqueue_brightness(value)` меняет persistent values (legacy-ветка не используется).
+- `refresh_monitors` применяет outcome даже при `changed=False` для стабильного offline.
+- App-level alias/worker/offline тесты — только live/harness, unit-тестов нет.
 - `test/` (файл замечаний) остаётся untracked, в git не добавлялся.
 
 ## Состояние машины
@@ -64,11 +70,13 @@
 - Яркость 16/16; гамма нейтральна.
 - Рабочее дерево git чистое, кроме untracked `test/`.
 - Push не делался; тег `v2.3.19` указывает на `7d6c835`.
+- Полный этап 3e–5 не завершён, поэтому компьютер **не выключался**; goal остаётся
+  активным для следующего раунда.
 
 ## Как продолжить
 
 ```powershell
 cd D:\MYPROJECTS\Eyedim
-python -m unittest discover -s tests -p "test_*.py"
-# далее — 2e: current_*/target → state.selection()/state.target
+python -m unittest discover -s tests -p "test_*.py" -v
+# далее — 3e/3f, затем UI/tray split
 ```

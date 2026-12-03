@@ -46,13 +46,40 @@ python eyedim.pyw
 
 The app starts in the system tray. Left-click the tray icon to open the settings popup, or hover over it and scroll the mouse wheel to adjust brightness.
 
-> `eyedim_core.py` must remain next to `eyedim.pyw` when running from source. It contains the pure gamma/brightness helpers and has no Windows dependencies; PyInstaller bundles it automatically.
+> The app modules next to `eyedim.pyw` (`eyedim_core.py`, `eyedim_monitors.py`,
+> `eyedim_refresh.py`, `eyedim_state.py`, `eyedim_settings.py`,
+> `eyedim_gamma.py`, `eyedim_brightness.py`, `eyedim_winapi.py`) must remain in
+> the same folder when running from source. They contain the pure helpers and
+> injected hardware adapters; PyInstaller bundles them automatically.
+
+## Architecture
+
+The runtime state lives in `AppState`/`MonitorState` (`eyedim_state.py`):
+monitor values, dim, original/last-applied brightness, target, `dim_all` and
+`show_contrast`. Online monitors are the only ones applied to hardware; offline
+monitors keep their settings in `config.json`.
+
+Pure modules:
+
+- `eyedim_monitors.py` — Win32 enumeration + SBC index mapping;
+- `eyedim_refresh.py` — `plan_refresh` for added/removed/offline monitors;
+- `eyedim_settings.py` — config paths, load and atomic JSON write;
+- `eyedim_gamma.py` — gamma ramp application with injectable `GammaApi`;
+- `eyedim_brightness.py` — spring math for brightness animation;
+- `eyedim_winapi.py` — Win32 gamma adapter.
+
+See `docs/architecture/monitor-state-refactor.md` for the design and remaining
+steps, and `docs/architecture/REFACTOR-STATUS.md` for the current checkpoint.
 
 ## Running tests
 
 ```bash
 python -m unittest discover -s tests -p "test_*.py" -v
 ```
+
+The suite currently has 157 tests (pure state/refresh/enumerate/settings/
+gamma/brightness/winapi helpers plus fakes). On Windows you can also run
+`tests\run-tests.ps1`; CI runs the same commands on `windows-latest`.
 
 ## Building a standalone .exe
 
@@ -61,7 +88,7 @@ pip install pyinstaller
 py -3.13 -m PyInstaller --noconsole --onefile --icon "icon.ico" --add-data "assets;assets" --add-data "icon.ico;." --upx-dir=. --upx-exclude=vcruntime140.dll eyedim.pyw
 ```
 
-> The `assets/` folder, `icon.ico` and `eyedim_core.py` must remain next to `eyedim.pyw` when running from source; the build flags bundle the assets and icon into the `.exe`, and PyInstaller picks up `eyedim_core.py` automatically.
+> The `assets/` folder, `icon.ico` and all `eyedim_*.py` modules must remain next to `eyedim.pyw` when running from source; the build flags bundle the assets and icon into the `.exe`, and PyInstaller picks up the modules automatically.
 
 > **Note:** The build was tested with **Python 3.13** and **[UPX 5.2.1](https://github.com/upx/upx/releases/tag/v5.2.1)**.
 >
