@@ -1,15 +1,16 @@
 # Переход к `MonitorState`, модульная архитектура и тесты `enumerate/refresh`
 
-Статус: **этапы 0–3 реализованы** (2026-12-04): добавлены
+Статус: **этапы 0–2f и сервисы 3a–3f реализованы** (2026-12-04): добавлены
 `eyedim_monitors.py`, `eyedim_refresh.py`, `eyedim_state.py`,
 `eyedim_settings.py`, `eyedim_gamma.py`, `eyedim_brightness.py`,
 `eyedim_winapi.py`, `eyedim_dimming.py`; startup/runtime state принадлежит
 `AppState`, `current_*`/`target`-глобалы удалены, UI читает
 `state.selection()`/`state.target`; отключённые мониторы сохраняются как
-`online=False`. Добавлены `tests/fakes.py`, `tests/test_monitors.py`,
+`online=False`. ctypes/DXVA2-часть `eyedim_winapi` и UI/tray остаются в
+`eyedim.pyw`. Добавлены `tests/fakes.py`, `tests/test_monitors.py`,
 `tests/test_refresh.py`, `tests/test_state.py`, `tests/test_settings.py`,
 `tests/test_gamma.py`, `tests/test_brightness.py`, `tests/test_winapi.py`,
-`tests/test_dimming.py`; всего 178 тестов. Этапы 4–5 ниже — план.
+`tests/test_dimming.py`; всего 178 тестов. Этап 4 и остаток 3/5 — план.
 Основание: замечания 3.1–3.2 из `test/Eyedim_замечания_chatgpt_2.txt` и текущая практика
 поддержки `eyedim.pyw` (5 200 строк, один файл; на момент начала было 27 unit-тестов
 только для чистых функций).
