@@ -26,7 +26,7 @@ Small Windows utility to control display **brightness**, **night light**, **cont
 
 [![Download eyedim.exe](https://img.shields.io/badge/Download-eyedim.exe-brightgreen?style=for-the-badge&logo=windows)](https://github.com/proyarik/eyedim/releases/latest)
 
-Latest version: **v2.3.18** (standalone `.exe` is around ~20 MB because it bundles the Python runtime and required libraries).
+Latest version: **v2.3.19** (standalone `.exe` is around ~20 MB because it bundles the Python runtime and required libraries).
 
 ## Installation
 
@@ -46,6 +46,14 @@ python eyedim.pyw
 
 The app starts in the system tray. Left-click the tray icon to open the settings popup, or hover over it and scroll the mouse wheel to adjust brightness.
 
+> `eyedim_core.py` must remain next to `eyedim.pyw` when running from source. It contains the pure gamma/brightness helpers and has no Windows dependencies; PyInstaller bundles it automatically.
+
+## Running tests
+
+```bash
+python -m unittest discover -s tests -p "test_*.py" -v
+```
+
 ## Building a standalone .exe
 
 ```bash
@@ -53,7 +61,7 @@ pip install pyinstaller
 py -3.13 -m PyInstaller --noconsole --onefile --icon "icon.ico" --add-data "assets;assets" --add-data "icon.ico;." --upx-dir=. --upx-exclude=vcruntime140.dll eyedim.pyw
 ```
 
-> The `assets/` folder and `icon.ico` must remain next to `eyedim.pyw` when running from source; the build flags bundle both into the `.exe`.
+> The `assets/` folder, `icon.ico` and `eyedim_core.py` must remain next to `eyedim.pyw` when running from source; the build flags bundle the assets and icon into the `.exe`, and PyInstaller picks up `eyedim_core.py` automatically.
 
 > **Note:** The build was tested with **Python 3.13** and **[UPX 5.2.1](https://github.com/upx/upx/releases/tag/v5.2.1)**.
 >

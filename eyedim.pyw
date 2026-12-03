@@ -96,9 +96,18 @@ import json
 import re
 import hashlib
 import time
-import functools
-from array import array
 from collections import OrderedDict
+
+from eyedim_core import (
+    build_gamma_ramp,
+    clamp_percent as _clamp,
+    dim_alpha as _dim_alpha,
+    gamma_pairs_for_monitors,
+    gamma_state_value as _gamma_state_value,
+    monitor_gamma_pair,
+    plan_brightness_restore,
+    valid_original_brightness as _valid_original_brightness,
+)
 
 # --- SYSTEM CONSTANTS ---
 DWMWA_WINDOW_CORNER_PREFERENCE = 33
@@ -137,6 +146,7 @@ _kernel32 = _load_windll("kernel32")
 _shell32 = _load_windll("shell32")
 _dxva2 = _load_windll("dxva2")
 _dwmapi = _load_windll("dwmapi")
+_wtsapi32 = _load_windll("wtsapi32")
 
 # --- WINAPI PROTOTYPES (64-bit safe) ---
 _winapi_error = None
@@ -242,7 +252,7 @@ try:
 except Exception:
     pass
 
-APP_VERSION = "v2.3.18"
+APP_VERSION = "v2.3.19"
 DONATE_URL = "https://your-donation-link.com"
 PROJECT_URL = "https://proyarik.github.io/eyedim/"
 
@@ -378,9 +388,6 @@ MOON_COLOR = THEMES["light"]["moon"]
 POPUP_W, POPUP_H = 316, 138
 HEADER_H = 46
 COLOR_HISTORY_MAX = 7
-
-GAMMA_GREEN_MIN = 0.70
-GAMMA_BLUE_MIN = 0.55
 
 LANG = "en"
 
@@ -553,12 +560,7 @@ _config_lock = threading.Lock()
 _monitor_lock = threading.RLock()
 _display_io_lock = threading.Lock()
 _exiting = False
-
-def _clamp(v, default):
-    try:
-        return max(0, min(100, int(v)))
-    except Exception:
-        return default
+_quit_lock = threading.Lock()
 
 def load_config():
     try:
@@ -584,15 +586,6 @@ def read_all_brightness():
     except Exception:
         return []
 
-def _valid_original_brightness(value):
-    try:
-        value = int(value)
-    except Exception:
-        return None
-    if 1 <= value <= 100:
-        return value
-    return None
-
 def _monitor_interface_id(device_name):
     try:
         dev = win32api.EnumDisplayDevices(device_name, 0, 1)
@@ -613,8 +606,16 @@ def _monitor_key(iface_id):
 
 def enumerate_monitors():
     monitors = []
+    failures = []
     try:
-        for handle, _dc, rect in win32api.EnumDisplayMonitors():
+        raw_monitors = win32api.EnumDisplayMonitors()
+    except Exception as exc:
+        raw_monitors = []
+        _tray_debug(f"monitor enumeration failed: {exc!r}")
+    # Handle each display independently: one broken monitor must not hide
+    # the others from the app.
+    for handle, _dc, rect in raw_monitors:
+        try:
             info = win32api.GetMonitorInfo(handle.handle)
             device = info.get("Device", "")
             iface = _monitor_interface_id(device)
@@ -627,8 +628,12 @@ def enumerate_monitors():
                 "hmon": handle.handle,
                 "primary": bool(info.get("Flags", 0) & 1),
             })
-    except Exception:
-        monitors = []
+        except Exception as exc:
+            failures.append(exc)
+    if failures:
+        _tray_debug(
+            f"monitor enumeration: skipped {len(failures)} display(s): "
+            f"{failures[0]!r}")
     if not monitors:
         try:
             w = _user32.GetSystemMetrics(0) or 1920
@@ -847,6 +852,9 @@ for _m in MONITORS:
 
 _reapply_timer = None
 _watcher_hwnd = None
+_power_notify_handle = None
+_wts_notified = False
+_hotkey_registered = False
 mode_btn_redraw_ref = None
 palette_btn_redraw_ref = None
 color_picker_window = None
@@ -861,11 +869,16 @@ def save_config(clean_exit=False):
         dim_values_snapshot = dict(dim_values)
         original_snapshot = dict(original_brightness)
         last_applied_snapshot = dict(last_applied_brightness)
+        target_snapshot = target
+        all_snapshot = list(all_values)
+        dim_all_snapshot = int(dim_all)
+        preset_active_snapshot = bool(preset_active)
+        show_contrast_snapshot = bool(show_contrast)
     data = {
-        "mode": "default" if preset_active else "user",
-        "target": target,
-        "all": list(all_values),
-        "user": list(all_values),
+        "mode": "default" if preset_active_snapshot else "user",
+        "target": target_snapshot,
+        "all": all_snapshot,
+        "user": list(all_snapshot),
         "monitors": {
             key: {"name": monitor_by_key_snapshot.get(key, {}).get("name", ""),
                   "values": list(vals)}
@@ -875,8 +888,8 @@ def save_config(clean_exit=False):
         "theme": THEME,
         "accent_color": accent_color,
         "color_history": color_history,
-        "show_contrast": show_contrast,
-        "dim_all": int(dim_all),
+        "show_contrast": show_contrast_snapshot,
+        "dim_all": dim_all_snapshot,
         "dim_monitors": {key: int(val) for key, val in dim_values_snapshot.items()},
         "original_brightness": original_snapshot,
         "last_applied_brightness": last_applied_snapshot,
@@ -931,6 +944,7 @@ _color_opened_at = 0.0
 _popup_opened_at = 0.0
 _last_popup_close_at = 0.0
 panel_test_windows = []
+_panel_test_hint_job = None
 tray_icon_ref = None
 brightness_slider_ref = None
 night_slider_ref = None
@@ -1371,29 +1385,6 @@ def update_popup_labels_and_sliders():
     if palette_btn_redraw_ref:
         palette_btn_redraw_ref()
 
-@functools.lru_cache(maxsize=128)
-def build_gamma_ramp(nl, c):
-    nl_factor = nl / 100.0
-    c_factor = (c - 50) / 50.0
-
-    gf = max(GAMMA_GREEN_MIN, 1.0 - 0.40 * nl_factor)
-    bf = max(GAMMA_BLUE_MIN, 1.0 - 0.75 * nl_factor)
-    scale = 1.0 + c_factor * (0.5 if c_factor > 0 else 0.4)
-
-    base = []
-    for i in range(256):
-        v = i * 257
-        if c_factor != 0:
-            v = max(0, min(65535, int(32768 + (v - 32768) / 32768.0 * scale * 32768)))
-        base.append(v)
-
-    ramp = array('H', base)
-    ramp.extend(min(65535, int(v * gf)) for v in base)
-    ramp.extend(min(65535, int(v * bf)) for v in base)
-    if sys.byteorder != 'little':
-        ramp.byteswap()
-    return ramp.tobytes()
-
 def apply_gamma_values(values):
     """values: {monitor_key: (night_light, contrast)}"""
     with _monitor_lock:
@@ -1456,35 +1447,23 @@ _shutting_down = threading.Event()
 gamma_lock = threading.Lock()
 gamma_dirty = threading.Event()
 _gamma = {
-    "to": (float(current_night_light), float(effective_contrast())),
     "force": True,
     "restore_due": None,
     "restore_last": None,
 }
 _gamma_states = {}
 
-def _gamma_state_value(state, now):
-    if state["dur"] <= 0 or now >= state["t0"] + state["dur"]:
-        return state["to"]
-    p = (now - state["t0"]) / state["dur"]
-    p = p * p * (3 - 2 * p)
-    (a0, b0), (a1, b1) = state["from"], state["to"]
-    return a0 + (a1 - a0) * p, b0 + (b1 - b0) * p
-
 def request_gamma_update(nl=None, c=None, instant=False, all_monitors=False):
     now = time.monotonic()
     with _monitor_lock:
         monitor_items = {key: tuple(vals) for key, vals in monitor_values.items()}
-    if all_monitors or target == "all":
-        keys = set(monitor_items)
-    else:
-        keys = {target} if target in monitor_items else set()
+    # Every monitor keeps its own night light/contrast pair; nl/c are
+    # overrides for the targeted monitors only.
+    desired_pairs = gamma_pairs_for_monitors(
+        monitor_items, target, show_contrast,
+        nl=nl, c=c, all_monitors=all_monitors)
     with gamma_lock:
-        old = _gamma["to"]
-        new = (float(old[0] if nl is None else nl),
-               float(old[1] if c is None else c))
-        for key, vals in monitor_items.items():
-            desired = new if key in keys else (float(vals[1]), float(vals[2]))
+        for key, desired in desired_pairs.items():
             state = _gamma_states.get(key)
             cur = _gamma_state_value(state, now) if state else desired
             if state is not None and state["to"] == desired:
@@ -1505,35 +1484,16 @@ def request_gamma_update(nl=None, c=None, instant=False, all_monitors=False):
         for key in list(_gamma_states):
             if key not in monitor_items:
                 _gamma_states.pop(key, None)
-        _gamma["to"] = new
         if instant:
             _gamma["force"] = True
     gamma_dirty.set()
 
+def restore_gamma_for_all_monitors(instant=False):
+    """Re-apply the stored per-monitor gamma pair to every display."""
+    request_gamma_update(instant=instant, all_monitors=True)
+
 def request_gamma_static(instant=True):
-    now = time.monotonic()
-    pair = (float(current_night_light), float(effective_contrast()))
-    with _monitor_lock:
-        monitor_items = list(monitor_values)
-    with gamma_lock:
-        for key in monitor_items:
-            _gamma_states[key] = {
-                "from": pair, "to": pair, "t0": now, "dur": 0.0}
-        for key in list(_gamma_states):
-            if key not in monitor_items:
-                _gamma_states.pop(key, None)
-        _gamma["to"] = pair
-        _gamma["force"] = True
-    gamma_dirty.set()
-
-def gamma_target():
-    if panel_test_windows:
-        return 0, 50
-    return current_night_light, effective_contrast()
-
-def read_pending_gamma():
-    with gamma_lock:
-        return _gamma["to"]
+    restore_gamma_for_all_monitors(instant=instant)
 
 def schedule_gamma_restore(delay):
     when = time.monotonic() + delay
@@ -1559,7 +1519,7 @@ def gamma_worker():
                     if state["dur"] > 0 and now < state["t0"] + state["dur"]:
                         fading = True
                 else:
-                    values[key] = (vals[1], vals[2])
+                    values[key] = monitor_gamma_pair(vals, show_contrast)
             force = _gamma["force"]
             _gamma["force"] = False
             due = _gamma["restore_due"]
@@ -1589,6 +1549,29 @@ VCP_BRIGHTNESS = 0x10
 
 class _PHYSICAL_MONITOR(ctypes.Structure):
     _fields_ = [("handle", wintypes.HANDLE), ("description", wintypes.WCHAR * 128)]
+
+def _init_dxva2():
+    """Define 64-bit safe DXVA2 prototypes once, before any DDC/CI use."""
+    if _dxva2 is None:
+        return
+    try:
+        dxva2 = _dxva2
+        dxva2.GetNumberOfPhysicalMonitorsFromHMONITOR.argtypes = [
+            wintypes.HMONITOR, ctypes.POINTER(wintypes.DWORD)]
+        dxva2.GetNumberOfPhysicalMonitorsFromHMONITOR.restype = wintypes.BOOL
+        dxva2.GetPhysicalMonitorsFromHMONITOR.argtypes = [
+            wintypes.HMONITOR, wintypes.DWORD,
+            ctypes.POINTER(_PHYSICAL_MONITOR)]
+        dxva2.GetPhysicalMonitorsFromHMONITOR.restype = wintypes.BOOL
+        dxva2.SetVCPFeature.argtypes = [
+            wintypes.HANDLE, wintypes.BYTE, wintypes.DWORD]
+        dxva2.SetVCPFeature.restype = wintypes.BOOL
+        dxva2.DestroyPhysicalMonitor.argtypes = [wintypes.HANDLE]
+        dxva2.DestroyPhysicalMonitor.restype = wintypes.BOOL
+    except Exception as exc:
+        _tray_debug(f"dxva2 prototypes failed: {exc!r}")
+
+_init_dxva2()
 
 _vcp_failures = 0
 VCP_MAX_FAILURES = 2
@@ -1649,8 +1632,6 @@ def _open_vcp_writers(on_fail):
     handles = []
     try:
         dxva2 = _dxva2
-        dxva2.SetVCPFeature.argtypes = (wintypes.HANDLE, wintypes.BYTE, wintypes.DWORD)
-        dxva2.DestroyPhysicalMonitor.argtypes = (wintypes.HANDLE,)
         mapping = []
         with _monitor_lock:
             monitors_snapshot = list(MONITORS)
@@ -1864,43 +1845,72 @@ def enqueue_brightness(value=None, force=False):
         _brightness_force = True
     brightness_dirty.set()
 
-def restore_original_brightness(timeout=3.0):
+def restore_original_brightness(timeout=5.0):
+    """Restore each monitor's original brightness.
+
+    Returns True when every planned monitor was restored (or there was
+    nothing to do). A hung DDC/CI driver can still prevent a write, but
+    the budget is per monitor instead of one shared join timeout.
+    """
     with _monitor_lock:
         vals = dict(original_brightness)
+        monitor_map = dict(MONITOR_BY_KEY)
     if not vals:
-        return
+        return True
     try:
         live_keys = {m["key"] for m in enumerate_monitors()}
     except Exception:
         live_keys = set()
     if not live_keys:
         _tray_debug("restore: no live monitors; skipping brightness restore")
-        return
+        return False
+
+    plan = plan_brightness_restore(
+        vals, live_keys, lambda key: _sbc_index(monitor_map.get(key)))
+    if not plan:
+        _tray_debug("restore: nothing restorable (missing/ambiguous monitors)")
+        return False
+
+    restored = []
+    failed = []
+    done = threading.Event()
 
     def work():
-        for key, v in vals.items():
-            if v is None or v <= 0 or v > 100:
+        deadline = time.monotonic() + timeout
+        for key, idx, value in plan:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                failed.append(key)
                 continue
-            if key not in live_keys:
-                _tray_debug(f"restore: skip disconnected monitor {key}")
-                continue
-            with _monitor_lock:
-                m = MONITOR_BY_KEY.get(key)
-                idx = _sbc_index(m)
-            if idx is None:
-                _tray_debug(f"restore: skip missing/ambiguous monitor {key}")
+            if not _display_io_lock.acquire(timeout=min(2.0, remaining)):
+                _tray_debug(f"restore: display busy for {key}")
+                failed.append(key)
                 continue
             try:
-                with _display_io_lock:
-                    sbc.set_brightness(int(v), display=idx)
+                sbc.set_brightness(int(value), display=idx)
+                restored.append(key)
             except Exception:
                 _tray_debug(f"restore: set_brightness failed for {key} idx={idx}")
+                failed.append(key)
+            finally:
+                try:
+                    _display_io_lock.release()
+                except Exception:
+                    pass
+        done.set()
 
     th = threading.Thread(target=work, daemon=True)
     th.start()
-    th.join(timeout)
-    if th.is_alive():
-        _tray_debug("restore: timeout waiting for brightness restore")
+    if not done.wait(timeout + 1.0):
+        _tray_debug(
+            f"restore: timeout; restored={len(restored)}/{len(plan)}")
+        return False
+    if failed:
+        _tray_debug(
+            f"restore: incomplete; restored={len(restored)}/{len(plan)} "
+            f"failed={failed}")
+        return False
+    return True
 
 REAPPLY_DELAYS = (1.5, 5.0)
 _monitors_dirty = threading.Event()
@@ -1929,7 +1939,8 @@ def refresh_monitors():
                 new_originals[m["key"]] = None
             else:
                 try:
-                    got = sbc.get_brightness(display=idx)
+                    with _display_io_lock:
+                        got = sbc.get_brightness(display=idx)
                     new_originals[m["key"]] = _valid_original_brightness(
                         got[0] if got else None)
                 except Exception:
@@ -2019,9 +2030,11 @@ class POWERBROADCAST_SETTING(ctypes.Structure):
                 ("Data", ctypes.c_uint32)]
 
 def start_display_watcher():
-    global _watcher_hwnd
+    global _watcher_hwnd, _power_notify_handle, _wts_notified, _hotkey_registered
 
     def run():
+        global _watcher_hwnd, _power_notify_handle, _wts_notified
+        global _hotkey_registered
         try:
             display_state = {"last": None}
 
@@ -2070,13 +2083,20 @@ def start_display_watcher():
                 reg = _user32.RegisterPowerSettingNotification
                 reg.restype = ctypes.c_void_p
                 reg.argtypes = [wintypes.HANDLE, ctypes.POINTER(GUID), wintypes.DWORD]
-                reg(hwnd, ctypes.byref(GUID_CONSOLE_DISPLAY_STATE), DEVICE_NOTIFY_WINDOW_HANDLE)
+                _power_notify_handle = reg(
+                    hwnd, ctypes.byref(GUID_CONSOLE_DISPLAY_STATE),
+                    DEVICE_NOTIFY_WINDOW_HANDLE)
             except Exception as e:
                 print(f"Power setting notification error: {e}")
 
             try:
-                ctypes.windll.wtsapi32.WTSRegisterSessionNotification(
-                    wintypes.HWND(hwnd), NOTIFY_FOR_THIS_SESSION)
+                if _wtsapi32 is not None:
+                    _wtsapi32.WTSRegisterSessionNotification.argtypes = [
+                        wintypes.HWND, wintypes.DWORD]
+                    _wtsapi32.WTSRegisterSessionNotification.restype = wintypes.BOOL
+                    _wts_notified = bool(
+                        _wtsapi32.WTSRegisterSessionNotification(
+                            wintypes.HWND(hwnd), NOTIFY_FOR_THIS_SESSION))
             except Exception as e:
                 print(f"Session notification error: {e}")
 
@@ -2084,7 +2104,8 @@ def start_display_watcher():
                 user32 = _user32
                 user32.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int,
                                                   ctypes.c_uint, ctypes.c_uint]
-                user32.RegisterHotKey(hwnd, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_D)
+                _hotkey_registered = bool(user32.RegisterHotKey(
+                    hwnd, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_D))
             except Exception as e:
                 print(f"Hotkey registration error: {e}")
 
@@ -2093,6 +2114,41 @@ def start_display_watcher():
             print(f"Display watcher error: {e}")
 
     threading.Thread(target=run, daemon=True).start()
+
+def _stop_display_watcher():
+    """Unregister watcher notifications and stop its message pump."""
+    global _watcher_hwnd, _power_notify_handle, _wts_notified
+    global _hotkey_registered
+    hwnd = _watcher_hwnd
+    if not hwnd:
+        return
+    if _hotkey_registered:
+        try:
+            _user32.UnregisterHotKey(wintypes.HWND(int(hwnd)), 1)
+        except Exception:
+            pass
+        _hotkey_registered = False
+    if _power_notify_handle:
+        try:
+            _user32.UnregisterPowerSettingNotification.argtypes = [ctypes.c_void_p]
+            _user32.UnregisterPowerSettingNotification.restype = wintypes.BOOL
+            _user32.UnregisterPowerSettingNotification(_power_notify_handle)
+        except Exception:
+            pass
+        _power_notify_handle = None
+    if _wts_notified and _wtsapi32 is not None:
+        try:
+            _wtsapi32.WTSUnRegisterSessionNotification.argtypes = [wintypes.HWND]
+            _wtsapi32.WTSUnRegisterSessionNotification.restype = wintypes.BOOL
+            _wtsapi32.WTSUnRegisterSessionNotification(wintypes.HWND(int(hwnd)))
+        except Exception:
+            pass
+        _wts_notified = False
+    try:
+        _user32.PostMessageW(wintypes.HWND(int(hwnd)), 0x0012, 0, 0)
+    except Exception:
+        pass
+    _watcher_hwnd = None
 
 def _commit_user_mode():
     global preset_active, preset_snapshot, dim_all
@@ -4011,13 +4067,6 @@ def _set_target(new_target):
 _dim_windows = {}
 _dim_suppressed = False
 
-def _dim_alpha(pct):
-    try:
-        p = max(0.0, min(100.0, float(pct)))
-    except Exception:
-        p = 0.0
-    return 0.0 if p <= 0.0 else min(0.995, p / 100.0 * 0.995)
-
 def _dim_root_hwnd(w):
     try:
         child = w.winfo_id()
@@ -4121,9 +4170,13 @@ def _set_dim_suppressed(flag):
 
 def _reset_dim():
     global dim_all, current_dim
-    dim_all = 0
-    for k in list(dim_values):
-        dim_values[k] = 0
+    # Resetting dim is a manual change: leave preset mode first (this also
+    # restores the preset snapshot), then zero every monitor.
+    _commit_user_mode()
+    with _monitor_lock:
+        dim_all = 0
+        for k in dim_values:
+            dim_values[k] = 0
     current_dim = 0
     _apply_dim_overlays()
     update_popup_labels_and_sliders()
@@ -4485,7 +4538,7 @@ def _show_popup_ui():
     def on_toggle_contrast(e=None):
         global show_contrast
         show_contrast = not show_contrast
-        request_gamma_update(current_night_light, effective_contrast())
+        restore_gamma_for_all_monitors()
         update_tray_icon()
         schedule_save()
         apply_contrast_visibility()
@@ -4590,14 +4643,27 @@ PANEL_TEST_PATTERNS = [lambda w, h: render_grid(w, h),
 
 def _monitor_rects():
     rects = []
+    failures = []
     try:
         cursor = win32api.GetCursorPos()
-        for _h, _dc, rect in win32api.EnumDisplayMonitors(None, None):
-            l, t_, r, b = rect
-            under = l <= cursor[0] < r and t_ <= cursor[1] < b
-            rects.insert(0, rect) if under else rects.append(rect)
     except Exception:
-        pass
+        cursor = None
+    try:
+        raw_monitors = win32api.EnumDisplayMonitors(None, None)
+    except Exception as exc:
+        raw_monitors = []
+        _tray_debug(f"panel test enumeration failed: {exc!r}")
+    for _h, _dc, rect in raw_monitors:
+        try:
+            l, t_, r, b = rect
+            under = (cursor is not None
+                     and l <= cursor[0] < r and t_ <= cursor[1] < b)
+            rects.insert(0, rect) if under else rects.append(rect)
+        except Exception as exc:
+            failures.append(exc)
+    if failures:
+        _tray_debug(
+            f"panel test: skipped {len(failures)} display(s): {failures[0]!r}")
     if not rects:
         rects = [(0, 0, root_window.winfo_screenwidth(), root_window.winfo_screenheight())]
     return rects
@@ -4612,11 +4678,17 @@ def _toggle_panel_test():
         _open_panel_test()
 
 def close_panel_test(restore_gamma=True):
-    global panel_test_windows
+    global panel_test_windows, _panel_test_hint_job
     wins = panel_test_windows
     if not wins:
         return
     panel_test_windows = []
+    if _panel_test_hint_job is not None:
+        try:
+            root_window.after_cancel(_panel_test_hint_job)
+        except Exception:
+            pass
+        _panel_test_hint_job = None
     for win in wins:
         try:
             win.destroy()
@@ -4624,120 +4696,153 @@ def close_panel_test(restore_gamma=True):
             pass
     _set_dim_suppressed(False)
     if restore_gamma and not _shutting_down.is_set():
-        request_gamma_update(*gamma_target())
+        restore_gamma_for_all_monitors()
 
 def _open_panel_test():
-    global panel_test_windows
+    global panel_test_windows, _panel_test_hint_job
     close_popup()
     close_about()
-    _set_dim_suppressed(True)
-
-    user32 = _user32
-    old_ctx = None
-    try:
-        user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
-        user32.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
-        old_ctx = user32.SetThreadDpiAwarenessContext(
-            _DPI_AWARE_CONTEXT)
-    except Exception:
-        old_ctx = None
+    prev_suppressed = _dim_suppressed
     screens = []
+    gamma_applied = False
     try:
-        for left, top, right, bottom in _monitor_rects():
-            w, h = right - left, bottom - top
-            win = tk.Toplevel(root_window, bg="black")
-            win.overrideredirect(True)
-            win.attributes("-topmost", True)
-            win.geometry(f"{w}x{h}+{left}+{top}")
-            canvas = tk.Canvas(win, width=w, height=h, bg="black",
-                               highlightthickness=0, cursor="none")
-            canvas.pack(fill=tk.BOTH, expand=True)
-            screens.append((win, canvas, w, h))
-        root_window.update_idletasks()
-    finally:
-        if old_ctx:
+        _set_dim_suppressed(True)
+
+        user32 = _user32
+        old_ctx = None
+        try:
+            user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+            user32.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+            old_ctx = user32.SetThreadDpiAwarenessContext(
+                _DPI_AWARE_CONTEXT)
+        except Exception:
+            old_ctx = None
+        try:
+            for left, top, right, bottom in _monitor_rects():
+                w, h = right - left, bottom - top
+                win = tk.Toplevel(root_window, bg="black")
+                win.overrideredirect(True)
+                win.attributes("-topmost", True)
+                win.geometry(f"{w}x{h}+{left}+{top}")
+                canvas = tk.Canvas(win, width=w, height=h, bg="black",
+                                   highlightthickness=0, cursor="none")
+                canvas.pack(fill=tk.BOTH, expand=True)
+                screens.append((win, canvas, w, h))
+            root_window.update_idletasks()
+        finally:
+            if old_ctx:
+                try:
+                    user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(old_ctx))
+                except Exception:
+                    pass
+
+        if not screens:
+            raise RuntimeError("no screens for panel test")
+        panel_test_windows = [s[0] for s in screens]
+        request_gamma_update(0, 50, instant=True, all_monitors=True)
+        gamma_applied = True
+
+        total = len(PANEL_TEST_SOLIDS) + len(PANEL_TEST_PATTERNS)
+        state = {"i": 0}
+        photos = {}
+
+        def hide_hint():
+            global _panel_test_hint_job
+            _panel_test_hint_job = None
+            for _win, canvas, _w, _h in screens:
+                try:
+                    if canvas.winfo_exists():
+                        canvas.delete("hint")
+                except Exception:
+                    pass
+
+        def draw(canvas, w, h, i):
+            canvas.delete("all")
+            if i < len(PANEL_TEST_SOLIDS):
+                canvas.config(bg="#%02x%02x%02x" % PANEL_TEST_SOLIDS[i])
+                return
+            key = (i, w, h)
+            if key not in photos:
+                from PIL import ImageTk
+                img = PANEL_TEST_PATTERNS[i - len(PANEL_TEST_SOLIDS)](w, h)
+                photos[key] = ImageTk.PhotoImage(img, master=canvas)
+            canvas.config(bg="black")
+            canvas.create_image(0, 0, image=photos[key], anchor="nw")
+
+        def draw_hint(canvas, w, h, text):
+            font_px = max(11, h // 70)
+            tid = canvas.create_text(w // 2, h - h // 16, text=text, fill="#eeeeee",
+                                     font=("Segoe UI", -font_px), tags="hint")
+            x0, y0, x1, y1 = canvas.bbox(tid)
+            pad = font_px // 2
+            bg = canvas.create_rectangle(x0 - pad * 2, y0 - pad, x1 + pad * 2, y1 + pad,
+                                         fill="#202020", outline="#3a3a3a", tags="hint")
+            canvas.tag_lower(bg, tid)
+
+        def show():
+            global _panel_test_hint_job
+            i = state["i"]
+            names = t("test_screens")
+            text = t("test_hint").format(i + 1, total, names[i] if i < len(names) else "")
+            for _win, canvas, w, h in screens:
+                draw(canvas, w, h, i)
+                draw_hint(canvas, w, h, text)
+            if _panel_test_hint_job is not None:
+                try:
+                    root_window.after_cancel(_panel_test_hint_job)
+                except Exception:
+                    pass
+            _panel_test_hint_job = root_window.after(PANEL_TEST_HINT_MS, hide_hint)
+
+        def step(delta):
+            if not panel_test_windows:
+                return
+            state["i"] = (state["i"] + delta) % total
+            show()
+
+        for win, _canvas, _w, _h in screens:
+            win.bind("<Button-1>", lambda e: step(1))
+            win.bind("<space>", lambda e: step(1))
+            win.bind("<Right>", lambda e: step(1))
+            win.bind("<Return>", lambda e: step(1))
+            win.bind("<Button-3>", lambda e: step(-1))
+            win.bind("<Left>", lambda e: step(-1))
+            win.bind("<BackSpace>", lambda e: step(-1))
+            win.bind("<Escape>", lambda e: close_panel_test())
+
+        show()
+        for win, _canvas, _w, _h in screens:
+            win.lift()
+        screens[0][0].focus_force()
+    except Exception as exc:
+        _tray_debug(f"panel test failed: {exc!r}")
+        panel_test_windows = []
+        if _panel_test_hint_job is not None:
             try:
-                user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(old_ctx))
+                root_window.after_cancel(_panel_test_hint_job)
             except Exception:
                 pass
-
-    panel_test_windows = [s[0] for s in screens]
-    request_gamma_update(0, 50, instant=True, all_monitors=True)
-
-    total = len(PANEL_TEST_SOLIDS) + len(PANEL_TEST_PATTERNS)
-    state = {"i": 0, "hint_job": None}
-    photos = {}
-
-    def hide_hint():
-        state["hint_job"] = None
-        for _win, canvas, _w, _h in screens:
-            canvas.delete("hint")
-
-    def draw(canvas, w, h, i):
-        canvas.delete("all")
-        if i < len(PANEL_TEST_SOLIDS):
-            canvas.config(bg="#%02x%02x%02x" % PANEL_TEST_SOLIDS[i])
-            return
-        key = (i, w, h)
-        if key not in photos:
-            from PIL import ImageTk
-            img = PANEL_TEST_PATTERNS[i - len(PANEL_TEST_SOLIDS)](w, h)
-            photos[key] = ImageTk.PhotoImage(img, master=canvas)
-        canvas.config(bg="black")
-        canvas.create_image(0, 0, image=photos[key], anchor="nw")
-
-    def draw_hint(canvas, w, h, text):
-        font_px = max(11, h // 70)
-        tid = canvas.create_text(w // 2, h - h // 16, text=text, fill="#eeeeee",
-                                 font=("Segoe UI", -font_px), tags="hint")
-        x0, y0, x1, y1 = canvas.bbox(tid)
-        pad = font_px // 2
-        bg = canvas.create_rectangle(x0 - pad * 2, y0 - pad, x1 + pad * 2, y1 + pad,
-                                     fill="#202020", outline="#3a3a3a", tags="hint")
-        canvas.tag_lower(bg, tid)
-
-    def show():
-        i = state["i"]
-        names = t("test_screens")
-        text = t("test_hint").format(i + 1, total, names[i] if i < len(names) else "")
-        for _win, canvas, w, h in screens:
-            draw(canvas, w, h, i)
-            draw_hint(canvas, w, h, text)
-        if state["hint_job"]:
-            root_window.after_cancel(state["hint_job"])
-        state["hint_job"] = root_window.after(PANEL_TEST_HINT_MS, hide_hint)
-
-    def step(delta):
-        if not panel_test_windows:
-            return
-        state["i"] = (state["i"] + delta) % total
-        show()
-
-    for win, _canvas, _w, _h in screens:
-        win.bind("<Button-1>", lambda e: step(1))
-        win.bind("<space>", lambda e: step(1))
-        win.bind("<Right>", lambda e: step(1))
-        win.bind("<Return>", lambda e: step(1))
-        win.bind("<Button-3>", lambda e: step(-1))
-        win.bind("<Left>", lambda e: step(-1))
-        win.bind("<BackSpace>", lambda e: step(-1))
-        win.bind("<Escape>", lambda e: close_panel_test())
-
-    show()
-    for win, _canvas, _w, _h in screens:
-        win.lift()
-    screens[0][0].focus_force()
+            _panel_test_hint_job = None
+        for win, _canvas, _w, _h in screens:
+            try:
+                win.destroy()
+            except Exception:
+                pass
+        _set_dim_suppressed(prev_suppressed)
+        if gamma_applied and not _shutting_down.is_set():
+            restore_gamma_for_all_monitors(instant=True)
 
 def quit_app(icon, item):
     global _exiting
+    if not _quit_lock.acquire(blocking=False):
+        return
+    if icon is None:
+        # Ctrl+Q and the fallback launcher call quit_app(None, None);
+        # without the icon reference the pystray loop never returns.
+        icon = tray_icon_ref
     _exiting = True
     _shutting_down.set()
-    if _watcher_hwnd:
-        try:
-            _user32.UnregisterHotKey(wintypes.HWND(int(_watcher_hwnd)), 1)
-            _user32.PostMessageW(wintypes.HWND(int(_watcher_hwnd)), 0x0012, 0, 0)
-        except Exception:
-            pass
+    _stop_display_watcher()
     try:
         if icon is not None:
             icon.visible = False
@@ -4753,7 +4858,8 @@ def quit_app(icon, item):
 
     request_gamma_update(0, 50, instant=True, all_monitors=True)
     apply_gamma_direct(0, 50)
-    restore_original_brightness()
+    if not restore_original_brightness():
+        _tray_debug("quit: brightness restore incomplete")
     apply_gamma_direct(0, 50)
     save_config(clean_exit=True)
 
@@ -5030,6 +5136,9 @@ def start_wheel_control(icon):
     ready = threading.Event()
     threading.Thread(target=_wheel_thread_main, args=(ready,), daemon=True).start()
     ready.wait(2.0)
+    if not ready.is_set() or not _wheel_tid:
+        _tray_debug("wheel: control thread did not become ready")
+        return
     handlers = getattr(icon, "_message_handlers", None)
     on_notify = getattr(icon, "_on_notify", None)
     if not isinstance(handlers, dict) or on_notify is None:
