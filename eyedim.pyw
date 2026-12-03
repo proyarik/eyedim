@@ -92,7 +92,6 @@ import urllib.request
 import urllib.parse
 import webbrowser
 import io
-import json
 import re
 import time
 from collections import OrderedDict
@@ -112,6 +111,12 @@ from eyedim_monitors import (
     sbc_index as _sbc_index,
 )
 from eyedim_refresh import MonitorView, RefreshInput, plan_refresh
+from eyedim_settings import (
+    atomic_write_json,
+    config_path,
+    default_config_dir,
+    load_config as load_config_file,
+)
 from eyedim_state import (
     AppState,
     DimMap,
@@ -565,8 +570,8 @@ def _sanitize_history(raw_list, current_col):
             break
     return out
 
-CONFIG_DIR = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "Eyedim")
-CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
+CONFIG_DIR = default_config_dir()
+CONFIG_PATH = config_path(CONFIG_DIR)
 _config_lock = threading.Lock()
 _monitor_lock = threading.RLock()
 _display_io_lock = threading.Lock()
@@ -575,15 +580,7 @@ _quit_lock = threading.Lock()
 _state_revision = 0
 
 def load_config():
-    try:
-        with open(CONFIG_PATH, "r", encoding="utf-8-sig") as f:
-            data = json.load(f)
-        return data if isinstance(data, dict) else None
-    except FileNotFoundError:
-        return None
-    except Exception as exc:
-        _tray_debug(f"load_config failed: {exc!r}")
-        return None
+    return load_config_file(CONFIG_PATH, _tray_debug)
 
 def detect_system_language():
     try:
@@ -680,22 +677,8 @@ def save_config(clean_exit=False):
             clean_exit=clean_exit,
             preset_active=preset_active,
         )
-    last_error = None
-    for attempt in range(2):
-        try:
-            with _config_lock:
-                os.makedirs(CONFIG_DIR, exist_ok=True)
-                tmp = CONFIG_PATH + ".tmp"
-                with open(tmp, "w", encoding="utf-8") as f:
-                    json.dump(data, f, indent=2)
-                os.replace(tmp, CONFIG_PATH)
-            return True
-        except Exception as exc:
-            last_error = exc
-            if attempt == 0:
-                time.sleep(0.1)
-    _tray_debug(f"save_config failed: {last_error!r}")
-    return False
+    with _config_lock:
+        return atomic_write_json(CONFIG_PATH, data, _tray_debug)
 
 SAVE_DELAY = 0.5
 _save_requested = threading.Event()
