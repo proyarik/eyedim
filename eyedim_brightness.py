@@ -14,6 +14,69 @@ from typing import Any, Callable, Sequence
 RestorePlan = Sequence[tuple[str, int, int | None]]
 
 
+class VcpWriter:
+    """One worker thread that writes brightness via DXVA2 SetVCPFeature."""
+
+    def __init__(self, handle: int, on_fail: Callable[[], None], *,
+                 dxva2: Any, display_lock: Any,
+                 gamma_restore: Callable[[], None],
+                 vcp_code: int = 0x10,
+                 sleep: Callable[[float], None] = time.sleep):
+        self.handle = handle
+        self.on_fail = on_fail
+        self.value: int | None = None
+        self.written: int | None = None
+        self.alive = True
+        self._dxva2 = dxva2
+        self._display_lock = display_lock
+        self._gamma_restore = gamma_restore
+        self._vcp_code = vcp_code
+        self._sleep = sleep
+        self.event = threading.Event()
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def post(self, value: int) -> None:
+        self.value = value
+        self.event.set()
+
+    def close(self) -> None:
+        self.alive = False
+        self.event.set()
+
+    def _run(self) -> None:
+        dxva2 = self._dxva2
+        if dxva2 is None:
+            self.on_fail()
+            return
+        try:
+            while True:
+                self.event.wait()
+                self.event.clear()
+                if not self.alive:
+                    return
+                value = self.value
+                if value is None or value == self.written:
+                    continue
+                for _ in range(3):
+                    with self._display_lock:
+                        ok = dxva2.SetVCPFeature(
+                            self.handle, self._vcp_code, value)
+                    if ok:
+                        self.written = value
+                        self._gamma_restore()
+                        break
+                    self._sleep(0.02)
+                else:
+                    self.on_fail()
+                    return
+        finally:
+            try:
+                dxva2.DestroyPhysicalMonitor(self.handle)
+            except Exception:
+                pass
+
+
 def restore_brightness(plan: RestorePlan,
                        write: Callable[[int, int], None],
                        lock: Any,

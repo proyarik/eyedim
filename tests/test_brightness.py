@@ -2,11 +2,14 @@
 
 import os
 import sys
+import threading
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from eyedim_brightness import (  # noqa: E402
+    VcpWriter,
     advance_brightness,
     restore_brightness,
     spring_step,
@@ -105,6 +108,99 @@ class TestRestoreBrightness(unittest.TestCase):
 
     def test_empty_plan_is_true(self):
         self.assertTrue(restore_brightness([], lambda v, i: None, FakeLock()))
+
+
+class FakeDisplayLock:
+    def __init__(self):
+        self.acquired = 0
+        self.released = 0
+
+    def __enter__(self):
+        self.acquired += 1
+        return self
+
+    def __exit__(self, *exc):
+        self.released += 1
+        return False
+
+
+class FakeDxva2:
+    def __init__(self, results):
+        self.results = list(results)
+        self.calls = []
+        self.destroyed = []
+
+    def SetVCPFeature(self, handle, code, value):
+        self.calls.append((handle, code, value))
+        return self.results.pop(0)
+
+    def DestroyPhysicalMonitor(self, handle):
+        self.destroyed.append(handle)
+
+
+def wait_for(predicate, timeout=2.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.005)
+    return False
+
+
+class TestVcpWriter(unittest.TestCase):
+    def _writer(self, results, on_fail=None):
+        self.dxva2 = FakeDxva2(results)
+        self.lock = FakeDisplayLock()
+        self.gamma = []
+        writer = VcpWriter(
+            7, on_fail or (lambda: None),
+            dxva2=self.dxva2, display_lock=self.lock,
+            gamma_restore=lambda: self.gamma.append(1),
+            vcp_code=0x10, sleep=lambda _: None)
+        return writer
+
+    def test_writes_value_and_calls_gamma(self):
+        writer = self._writer([True])
+        writer.post(10)
+        self.assertTrue(wait_for(lambda: writer.written == 10))
+        writer.close()
+        writer.thread.join(1)
+        self.assertEqual(self.dxva2.calls, [(7, 0x10, 10)])
+        self.assertEqual(self.gamma, [1])
+        self.assertEqual(self.dxva2.destroyed, [7])
+        self.assertGreaterEqual(self.lock.acquired, 1)
+
+    def test_retries_before_success(self):
+        writer = self._writer([False, False, True])
+        writer.post(20)
+        self.assertTrue(wait_for(lambda: writer.written == 20))
+        writer.close()
+        writer.thread.join(1)
+        self.assertEqual(len(self.dxva2.calls), 3)
+
+    def test_fail_after_retries(self):
+        failed = threading.Event()
+        writer = self._writer([False, False, False], failed.set)
+        writer.post(20)
+        self.assertTrue(failed.wait(2))
+        writer.thread.join(1)
+        self.assertEqual(len(self.dxva2.calls), 3)
+        self.assertEqual(self.dxva2.destroyed, [7])
+
+    def test_none_dxva2_calls_fail(self):
+        failed = threading.Event()
+        writer = VcpWriter(
+            7, failed.set, dxva2=None, display_lock=FakeDisplayLock(),
+            gamma_restore=lambda: None)
+        self.assertTrue(failed.wait(2))
+        writer.thread.join(1)
+
+    def test_close_before_post_destroys(self):
+        writer = self._writer([True])
+        writer.close()
+        writer.thread.join(1)
+        self.assertEqual(self.dxva2.calls, [])
+        self.assertEqual(self.dxva2.destroyed, [7])
 
 
 if __name__ == "__main__":

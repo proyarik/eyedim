@@ -102,7 +102,8 @@ from eyedim_core import (
     monitor_gamma_pair,
     plan_brightness_restore,
 )
-from eyedim_brightness import advance_brightness, restore_brightness
+from eyedim_brightness import (VcpWriter, advance_brightness,
+                               restore_brightness)
 from eyedim_dimming import DimController
 from eyedim_gamma import apply_gamma_pairs
 from eyedim_winapi import Win32GammaApi
@@ -1325,56 +1326,6 @@ _init_dxva2()
 _vcp_failures = 0
 VCP_MAX_FAILURES = 2
 
-class _VcpWriter:
-    def __init__(self, handle, on_fail):
-        self.handle = handle
-        self.on_fail = on_fail
-        self.value = None
-        self.written = None
-        self.alive = True
-        self.event = threading.Event()
-        self.thread = threading.Thread(target=self._run, daemon=True)
-        self.thread.start()
-
-    def post(self, value):
-        self.value = value
-        self.event.set()
-
-    def close(self):
-        self.alive = False
-        self.event.set()
-
-    def _run(self):
-        dxva2 = _dxva2
-        if dxva2 is None:
-            self.on_fail()
-            return
-        try:
-            while True:
-                self.event.wait()
-                self.event.clear()
-                if not self.alive:
-                    return
-                v = self.value
-                if v is None or v == self.written:
-                    continue
-                for _ in range(3):
-                    with _display_io_lock:
-                        ok = dxva2.SetVCPFeature(self.handle, VCP_BRIGHTNESS, v)
-                    if ok:
-                        self.written = v
-                        schedule_gamma_restore(GAMMA_RESTORE_DELAY)
-                        break
-                    time.sleep(0.02)
-                else:
-                    self.on_fail()
-                    return
-        finally:
-            try:
-                dxva2.DestroyPhysicalMonitor(self.handle)
-            except Exception:
-                pass
-
 def _open_vcp_writers(on_fail):
     if _vcp_failures >= VCP_MAX_FAILURES or _dxva2 is None:
         return None
@@ -1403,7 +1354,17 @@ def _open_vcp_writers(on_fail):
             return None
         if len(mapping) != len(expected):
             raise OSError("monitor count mismatch")
-        return {key: _VcpWriter(handle, on_fail) for key, handle in mapping}
+        return {
+            key: VcpWriter(
+                handle, on_fail,
+                dxva2=_dxva2,
+                display_lock=_display_io_lock,
+                gamma_restore=lambda: schedule_gamma_restore(
+                    GAMMA_RESTORE_DELAY),
+                vcp_code=VCP_BRIGHTNESS,
+            )
+            for key, handle in mapping
+        }
     except Exception:
         for h in handles:
             try:
