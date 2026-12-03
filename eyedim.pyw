@@ -233,7 +233,7 @@ try:
 except Exception:
     pass
 
-APP_VERSION = "v2.3.11"
+APP_VERSION = "v2.3.12"
 DONATE_URL = "https://your-donation-link.com"
 PROJECT_URL = "https://proyarik.github.io/eyedim/"
 
@@ -1234,17 +1234,22 @@ def reset_dim_action(icon, item):
     ui_call(_reset_dim)
 
 def rebuild_open_windows():
-    popup_was_open = popup_window is not None
+    global _last_popup_close_at
+    popup_was_open = (popup_window is not None) or _has_orphan_popup()
     about_was_open = about_window is not None
     picker_was_open = color_picker_window is not None
 
     close_color_picker()
     close_popup()
+    _destroy_orphan_popups()
     close_about()
 
     if about_was_open:
         _show_about_ui()
     if popup_was_open:
+        # This is an explicit rebuild, not a user toggle: bypass the
+        # anti-double-click debounce and recreate the window immediately.
+        _last_popup_close_at = 0.0
         _show_popup_ui()
     if picker_was_open:
         _show_color_picker_ui()
@@ -2704,6 +2709,23 @@ def _start_mouse_watch():
     _mouse_was_down = _mouse_watch_armed
     _mouse_watch_job = root_window.after(80, _mouse_watch_check)
 
+def _popup_orphans():
+    try:
+        return [w for w in root_window.winfo_children()
+                if getattr(w, "_is_eyedim_popup", False) and w is not popup_window]
+    except Exception:
+        return []
+
+def _has_orphan_popup():
+    return bool(_popup_orphans())
+
+def _destroy_orphan_popups():
+    for w in _popup_orphans():
+        try:
+            w.destroy()
+        except Exception:
+            pass
+
 def close_popup():
     global popup_window, brightness_slider_ref, night_slider_ref, contrast_slider_ref
     global _last_popup_close_at
@@ -3706,6 +3728,65 @@ def _draw_mini_map(canvas=None, width=None, height=None):
     except Exception:
         pass
 
+def _all_link_photo(w, h, active, hover):
+    s = _ui_scale()
+    n = len(MONITORS)
+    key = ("link", w, h, active, hover, accent_color, n)
+
+    def paint(d, k):
+        col = accent_color if (active or hover) else LINK_INACTIVE
+        soft = LINK_ACTIVE_SOFT if active else (LINK_HOVER_SOFT if hover else LINK_SOFT)
+        lw = max(1, int(round(1.4 * s * k)))
+
+        def U(v):
+            return v * s * k
+
+        pad = 1.5
+        gap = 4.0 if n <= 2 else 3.0
+        ww = max(6.0, (44 - 2 * pad - (n - 1) * gap) / n)
+        hh = min(11.0, ww * 0.62)
+        if hh < ww * 0.62:
+            ww = hh / 0.62
+        total = n * ww + (n - 1) * gap
+        start = (44 - total) / 2.0
+        y0 = 2.5
+        body_bottom = y0 + hh
+        stand_h = 2.0
+        xs = [start + i * (ww + gap) for i in range(max(1, n))]
+        centers = [(x + ww / 2.0, body_bottom + stand_h) for x in xs]
+
+        for i in range(max(0, n - 1)):
+            x1, y1 = centers[i]
+            x2, y2 = centers[i + 1]
+            mid_x = (x1 + x2) / 2.0
+            d.line([U(x1), U(y1), U(mid_x), U(max(y1, y2) + 3.2), U(x2), U(y2)],
+                   fill=col, width=lw, joint="curve")
+        if n > 1:
+            x1, y1 = centers[0]
+            d.line([U(x1), U(y1), U(x1 - 4.0), U(y1 + 3.2),
+                    U(x1 - 2.2), U(y1 + 4.8)], fill=col, width=lw, joint="curve")
+            x2, y2 = centers[-1]
+            d.line([U(x2), U(y2), U(x2 + 4.0), U(y2 + 3.2),
+                    U(x2 + 2.2), U(y2 + 4.8)], fill=col, width=lw, joint="curve")
+
+        for x in xs[:n]:
+            x0 = U(x)
+            yy0 = U(y0)
+            bw = U(ww)
+            bh = U(hh)
+            d.rounded_rectangle([x0, yy0, x0 + bw, yy0 + bh],
+                                radius=U(1.3), fill=MONITOR_BODY, outline=col,
+                                width=max(1, int(round(s * k))))
+            d.rounded_rectangle([x0 + U(1.0), yy0 + U(1.0),
+                                 x0 + bw - U(1.0), yy0 + bh - U(2.0)],
+                                radius=U(0.7), fill=soft)
+            d.line([x0 + bw / 2.0, yy0 + bh, x0 + bw / 2.0, U(body_bottom + stand_h)],
+                   fill=col, width=lw)
+            d.line([x0 + bw * 0.32, U(body_bottom + stand_h),
+                    x0 + bw * 0.68, U(body_bottom + stand_h)],
+                   fill=col, width=lw)
+    return _ui_photo(key, w, h, paint)
+
 def _draw_all_link(canvas=None):
     c = canvas if canvas is not None else all_link_ref
     if c is None:
@@ -4127,6 +4208,7 @@ def _show_popup_ui():
     if popup_window is not None:
         close_popup()
         return
+    _destroy_orphan_popups()
     if time.monotonic() - _last_popup_close_at < 0.3:
         return
 
@@ -4138,6 +4220,7 @@ def _show_popup_ui():
 
     win = tk.Toplevel(root_window)
     popup_window = win
+    win._is_eyedim_popup = True
     win.title(t("window_title"))
     win.geometry(f"{pw}x{ph}")
     win.attributes("-topmost", True)
