@@ -233,7 +233,7 @@ try:
 except Exception:
     pass
 
-APP_VERSION = "v2.3.13"
+APP_VERSION = "v2.3.14"
 DONATE_URL = "https://your-donation-link.com"
 PROJECT_URL = "https://proyarik.github.io/eyedim/"
 
@@ -403,8 +403,8 @@ TRANSLATIONS = {
         "color_eyedropper": "Pick color from screen",
         "color_cancel": "Cancel",
         "about_title": "About Eyedim",
-        "about_desc": "Lightweight utility to control display brightness, night light, and contrast.",
-        "about_author": "Developer: proyarik\nCreated with AI assistance.",
+        "about_desc": "Display control: brightness, night light, contrast, dimming, per-monitor settings, accent color, panel test.",
+        "about_author": "Developer: proyarik",
         "about_site": "Website",
         "about_license": "Distributed under GNU GPLv3 terms.\nProvided AS IS, without any warranties.",
         "about_support": "Support the project:",
@@ -445,8 +445,8 @@ TRANSLATIONS = {
         "color_eyedropper": "Взять цвет с экрана",
         "color_cancel": "Отмена",
         "about_title": "О программе Eyedim",
-        "about_desc": "Легковесная утилита для управления яркостью, ночным светом и контрастом.",
-        "about_author": "Разработчик: proyarik\nСоздано при содействии ИИ.",
+        "about_desc": "Управление дисплеем: яркость, ночной свет, контраст, затемнение, настройки для каждого монитора, акцентный цвет, тест матрицы.",
+        "about_author": "Разработчик: proyarik",
         "about_site": "Сайт",
         "about_license": "Распространяется на условиях GNU GPLv3.\nПоставляется БЕЗ КАКИХ-ЛИБО ГАРАНТИЙ.",
         "about_support": "Поддержать проект:",
@@ -3431,15 +3431,24 @@ def _show_about_ui():
 
     tk.Label(frame, text=t("about_license"), font=("Segoe UI", 7), fg=MUTED_COLOR,
              bg=PANEL_BG, justify="left").pack(anchor="w", pady=(0, 6))
-    donate_enabled = (DONATE_URL.startswith("http")
-                      and "your-donation-link" not in DONATE_URL)
-    qr_lbl = None
-    if donate_enabled:
-        tk.Label(frame, text=t("about_support"), font=("Segoe UI", 8, "bold"),
-                 bg=PANEL_BG).pack(anchor="w", pady=(2, 2))
-        qr_lbl = tk.Label(frame, text="...", font=("Segoe UI", 7),
-                          fg=MUTED_COLOR, bg=PANEL_BG)
-        qr_lbl.pack()
+    qr_target = (DONATE_URL if (DONATE_URL.startswith("http")
+                                and "your-donation-link" not in DONATE_URL)
+                 else PROJECT_URL)
+    tk.Label(frame, text=t("about_support"), font=("Segoe UI", 8, "bold"),
+             bg=PANEL_BG).pack(anchor="w", pady=(2, 2))
+    qr_lbl = tk.Label(frame, text="...", font=("Segoe UI", 7),
+                      fg=MUTED_COLOR, bg=PANEL_BG)
+    qr_lbl.pack()
+
+    def _fit_about():
+        if about_window is not win:
+            return
+        win.update_idletasks()
+        pw = max(int(260 * scale), win.winfo_reqwidth())
+        ph = max(int(304 * scale), win.winfo_reqheight())
+        sw = win.winfo_screenwidth()
+        sh = win.winfo_screenheight()
+        win.geometry(f"{pw}x{ph}+{max(0, sw // 2 - pw // 2)}+{max(0, sh // 2 - ph // 2)}")
 
     def show_qr(data):
         if about_window is not win or qr_lbl is None:
@@ -3449,6 +3458,7 @@ def _show_about_ui():
             qr_photo = ImageTk.PhotoImage(Image.open(io.BytesIO(data)))
             qr_lbl.config(image=qr_photo, text="")
             qr_lbl.image = qr_photo
+            _fit_about()
         except Exception:
             qr_lbl.config(text="[QR Code Loading Error]", fg="red")
 
@@ -3456,7 +3466,7 @@ def _show_about_ui():
         global _qr_cache
         try:
             qr_url = ("https://api.qrserver.com/v1/create-qr-code/?size=90x90&data="
-                      + urllib.parse.quote(DONATE_URL))
+                      + urllib.parse.quote(qr_target))
             with urllib.request.urlopen(qr_url, timeout=5) as response:
                 _qr_cache = response.read()
         except Exception:
@@ -3466,11 +3476,10 @@ def _show_about_ui():
             return
         ui_call(show_qr, _qr_cache)
 
-    if donate_enabled:
-        if _qr_cache:
-            show_qr(_qr_cache)
-        else:
-            threading.Thread(target=fetch_qr, daemon=True).start()
+    if _qr_cache:
+        show_qr(_qr_cache)
+    else:
+        threading.Thread(target=fetch_qr, daemon=True).start()
 
     def on_close():
         global about_window
@@ -3478,6 +3487,7 @@ def _show_about_ui():
         win.destroy()
 
     win.protocol("WM_DELETE_WINDOW", on_close)
+    _fit_about()
     win.deiconify()
 
 def _thumb_photo(diameter, color):
