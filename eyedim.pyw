@@ -242,7 +242,7 @@ try:
 except Exception:
     pass
 
-APP_VERSION = "v2.3.17"
+APP_VERSION = "v2.3.18"
 DONATE_URL = "https://your-donation-link.com"
 PROJECT_URL = "https://proyarik.github.io/eyedim/"
 
@@ -4841,6 +4841,16 @@ def _popup_screen_position(pw, ph):
         cx, cy = (il + ir) // 2, (it + ib) // 2
         area = _monitor_work_area_at(cx, cy) or _active_monitor_work_area()
         wl, wt, wr, wb = area
+        left_taskbar = ir <= wl
+        right_taskbar = il >= wr
+        if left_taskbar or right_taskbar:
+            # For a vertical taskbar anchor to the bottom corner, where the
+            # clock/notification area lives, instead of above the tray icon.
+            x = (wl + 8) if left_taskbar else (wr - pw - 8)
+            y = wb - ph - 8
+            x = max(wl + 6, min(wr - pw - 6, x))
+            y = max(wt + 6, min(wb - ph - 6, y))
+            return int(x), int(y)
         space_above = it - wt
         space_below = wb - ib
         if space_above >= ph + 8 and space_above >= space_below:
