@@ -1200,7 +1200,9 @@ def _gamma_fail_once(key, message):
         pass
 
 def apply_gamma_direct(nl, c):
-    apply_gamma_values({key: (nl, c) for key in monitor_values})
+    apply_gamma_values({
+        key: (nl, c) for key, monitor in state.monitors.items()
+        if monitor.online})
 
 GAMMA_FADE_FULL = 0.6
 GAMMA_FRAME = 1.0 / 40
@@ -1219,7 +1221,9 @@ _gamma_states = {}
 def request_gamma_update(nl=None, c=None, instant=False, all_monitors=False):
     now = time.monotonic()
     with _monitor_lock:
-        monitor_items = {key: tuple(vals) for key, vals in monitor_values.items()}
+        monitor_items = {
+            key: tuple(monitor.values)
+            for key, monitor in state.monitors.items() if monitor.online}
     # Every monitor keeps its own night light/contrast pair; nl/c are
     # overrides for the targeted monitors only.
     desired_pairs = gamma_pairs_for_monitors(
@@ -1271,7 +1275,9 @@ def gamma_worker():
     while True:
         now = time.monotonic()
         with _monitor_lock:
-            monitor_items = {key: tuple(vals) for key, vals in monitor_values.items()}
+            monitor_items = {
+            key: tuple(monitor.values)
+            for key, monitor in state.monitors.items() if monitor.online}
         with gamma_lock:
             values = {}
             fading = False
