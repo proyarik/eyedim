@@ -27,11 +27,12 @@
 | `b6aa521` | 3f (частично): `VcpWriter` в `eyedim_brightness` |
 | `7ff3fa2` | cleanup: `monitor_values` → `MonitorValuesMap` |
 | `ffbc055` | 3f: `BrightnessWorker` в `eyedim_brightness` |
+| `f7e8655` | 4a: `eyedim_ui/colors.py` |
 
 Проверки на момент чекпоинта:
 
 - `python -m py_compile` всех модулей — OK.
-- `python -m unittest discover -s tests -p "test_*.py"` — **178/178 OK**.
+- `python -m unittest discover -s tests -p "test_*.py"` — **186/186 OK**.
 - PyInstaller `--onedir` собирается, все `eyedim_*` модули в архиве.
 - Live smoke на двух iiyama: старт, popup/tray, set brightness/night/dim, target, refresh,
   offline-монитор, save; после quit яркость 16/16, гамма нейтральна.
@@ -50,8 +51,7 @@
 
 1. **3 (остаток)**: перенести остальные ctypes/pywin32/DXVA2-обвязки из
    `eyedim.pyw` в `eyedim_winapi.py` (гамма-адаптер уже там).
-2. **4. UI/tray/app**:
-   - `eyedim_ui/` — popup, sliders, color picker, about, mini-map, panel test;
+2. **4. UI/tray/app**:   - `eyedim_ui/` — popup, sliders, color picker, about, mini-map, panel test;
    - `eyedim_tray.py` — pystray;
    - `eyedim_app.py` с `main()`; `eyedim.pyw` — тонкий entry point.
 3. **5. Уборка**: `monitor_values` уже live-view; остались legacy-обёртки/алиасы,
