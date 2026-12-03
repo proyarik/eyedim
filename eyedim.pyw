@@ -125,6 +125,7 @@ from eyedim_state import (
     DimMap,
     LastAppliedMap,
     MonitorState,
+    MonitorValuesMap,
     OriginalMap,
 )
 
@@ -631,8 +632,7 @@ state = AppState.from_config(
 )
 # 2a-ii-1: monitor_values and all_values are aliases of the AppState lists.
 all_values = state.all_values
-monitor_values = {
-    key: m.values for key, m in state.monitors.items() if m.online}
+monitor_values = MonitorValuesMap(state)
 dim_values = DimMap(state, online_only=True)
 original_brightness = OriginalMap(state)
 last_applied_brightness = LastAppliedMap(state)
@@ -1580,7 +1580,7 @@ _popup_refresh_ref = None
 _popup_icons_ref = None
 
 def refresh_monitors():
-    global MONITORS, MONITOR_BY_KEY, monitor_values, dim_values
+    global MONITORS, MONITOR_BY_KEY, dim_values
     global original_brightness, _brightness_force, _state_revision
     enum = enumerate_monitor_snapshot(logger=_tray_debug)
     if not enum.monitors and not enum.result.complete:
@@ -1637,7 +1637,6 @@ def refresh_monitors():
             MONITOR_BY_KEY = {m["key"]: m for m in new}
             meta_by_key = {m["key"]: m for m in new}
             new_state_monitors = {}
-            new_monitor_values = {}
             for key, rm in outcome.monitors.items():
                 if rm.online:
                     meta = meta_by_key.get(key, {})
@@ -1650,7 +1649,6 @@ def refresh_monitors():
                         order=len(new_state_monitors),
                         online=True,
                     )
-                    new_monitor_values[key] = ms.values
                 else:
                     old = state.monitors.get(key)
                     if old is None:
@@ -1680,7 +1678,6 @@ def refresh_monitors():
             state.orphan_last_applied = {
                 key: value for key, value in old_last.items()
                 if key not in new_state_monitors}
-            monitor_values = new_monitor_values
             dim_values = DimMap(state, online_only=True)
             _state_revision += 1
     if conflict:

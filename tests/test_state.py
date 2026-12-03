@@ -11,6 +11,7 @@ from eyedim_state import (  # noqa: E402
     DimMap,
     LastAppliedMap,
     MonitorState,
+    MonitorValuesMap,
     OriginalMap,
     Selection,
     bootstrap_last_applied,
@@ -187,6 +188,33 @@ class TestOriginalAndLastAppliedMaps(unittest.TestCase):
         self.assertEqual(state2.monitors["b"].original_brightness, 0)
         self.assertEqual(state2.monitors["b"].last_applied_brightness, 0)
         self.assertNotIn("b", state2.orphan_originals)
+
+
+class TestMonitorValuesMap(unittest.TestCase):
+    def _state(self):
+        state = AppState()
+        state.monitors["a"] = MonitorState(key="a", values=[1, 2, 3])
+        state.monitors["b"] = MonitorState(
+            key="b", values=[4, 5, 6], online=False)
+        state.order = ["a", "b"]
+        return state
+
+    def test_live_view(self):
+        state = self._state()
+        values = MonitorValuesMap(state)
+        self.assertEqual(values["a"], [1, 2, 3])
+        self.assertIn("a", values)
+        self.assertNotIn("b", values)
+        self.assertEqual(list(values), ["a"])
+        self.assertEqual(len(values), 1)
+        self.assertEqual(dict(values), {"a": [1, 2, 3]})
+        with self.assertRaises(KeyError):
+            _ = values["b"]
+
+    def test_mutation_is_shared_with_state(self):
+        state = self._state()
+        MonitorValuesMap(state)["a"][0] = 50
+        self.assertEqual(state.monitors["a"].values, [50, 2, 3])
 
 
 class TestBootstrapBrightness(unittest.TestCase):

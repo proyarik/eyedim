@@ -7,7 +7,7 @@ model they will be replaced with.
 
 from __future__ import annotations
 
-from collections.abc import MutableMapping
+from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 
@@ -482,3 +482,31 @@ class OriginalMap(_MonitorFieldMap):
 class LastAppliedMap(_MonitorFieldMap):
     _field = "last_applied_brightness"
     _orphan_attr = "orphan_last_applied"
+
+
+class MonitorValuesMap(Mapping[str, list[int]]):
+    """Read-only live view of MonitorState.values lists."""
+
+    def __init__(self, state: AppState):
+        self._state = state
+
+    def __getitem__(self, key: str) -> list[int]:
+        monitor = self._state.monitors[key]
+        if not monitor.online:
+            raise KeyError(key)
+        return monitor.values
+
+    def __iter__(self):
+        for key, monitor in self._state.monitors.items():
+            if monitor.online:
+                yield key
+
+    def __contains__(self, key: object) -> bool:
+        monitor = self._state.monitors.get(key)
+        return monitor is not None and monitor.online
+
+    def __len__(self) -> int:
+        return sum(1 for _ in self.__iter__())
+
+    def __repr__(self) -> str:
+        return f"MonitorValuesMap({dict(self)!r})"
