@@ -635,10 +635,8 @@ monitor_values = {
     key: m.values for key, m in state.monitors.items()}
 dim_values = DimMap(state)
 target = state.target
-dim_all = state.dim_all
 original_brightness = OriginalMap(state)
 last_applied_brightness = LastAppliedMap(state)
-show_contrast = state.show_contrast
 preset_active = state.preset_active
 preset_snapshot = None
 del _raw_now, _raw_brightness_for
@@ -666,20 +664,13 @@ def target_dim():
     return dim_values.get(target, 0)
 
 def effective_contrast():
-    return current_contrast if show_contrast else 50
+    return current_contrast if state.show_contrast else 50
 
 def popup_height():
-    return POPUP_H + HEADER_H + (24 if show_contrast else 0)
+    return POPUP_H + HEADER_H + (24 if state.show_contrast else 0)
 
 current_brightness, current_night_light, current_contrast = target_values()
 current_dim = target_dim()
-
-def _sync_state_dims():
-    state.dim_all = dim_all
-    for key, value in dim_values.items():
-        monitor = state.monitors.get(key)
-        if monitor is not None:
-            monitor.dim = value
 
 _reapply_timer = None
 _watcher_hwnd = None
@@ -702,9 +693,9 @@ def save_config(clean_exit=False):
         last_applied_snapshot = dict(last_applied_brightness)
         target_snapshot = target
         all_snapshot = list(all_values)
-        dim_all_snapshot = int(dim_all)
+        dim_all_snapshot = int(state.dim_all)
         preset_active_snapshot = bool(preset_active)
-        show_contrast_snapshot = bool(show_contrast)
+        show_contrast_snapshot = bool(state.show_contrast)
     data = {
         "mode": "default" if preset_active_snapshot else "user",
         "target": target_snapshot,
@@ -1129,7 +1120,7 @@ def update_tray_icon():
         nl_val = f"≈{nl_val}"
     if values_are_mixed(2):
         c_val = f"≈{c_val}"
-    if show_contrast:
+    if state.show_contrast:
         title = TRANSLATIONS[LANG]["tooltip_format"].format(b_val, nl_val, c_val)
     else:
         title = TRANSLATIONS[LANG]["tooltip_format_short"].format(b_val, nl_val)
@@ -1291,18 +1282,18 @@ def request_gamma_update(nl=None, c=None, instant=False, all_monitors=False):
     # Every monitor keeps its own night light/contrast pair; nl/c are
     # overrides for the targeted monitors only.
     desired_pairs = gamma_pairs_for_monitors(
-        monitor_items, target, show_contrast,
+        monitor_items, target, state.show_contrast,
         nl=nl, c=c, all_monitors=all_monitors)
     with gamma_lock:
         for key, desired in desired_pairs.items():
-            state = _gamma_states.get(key)
-            cur = _gamma_state_value(state, now) if state else desired
-            if state is not None and state["to"] == desired:
+            gstate = _gamma_states.get(key)
+            cur = _gamma_state_value(gstate, now) if gstate else desired
+            if gstate is not None and gstate["to"] == desired:
                 if instant:
-                    state["from"] = desired
-                    state["to"] = desired
-                    state["t0"] = now
-                    state["dur"] = 0.0
+                    gstate["from"] = desired
+                    gstate["to"] = desired
+                    gstate["t0"] = now
+                    gstate["dur"] = 0.0
                 continue
             dist = max(abs(desired[0] - cur[0]), abs(desired[1] - cur[1]))
             _gamma_states[key] = {
@@ -1344,13 +1335,15 @@ def gamma_worker():
             values = {}
             fading = False
             for key, vals in monitor_items.items():
-                state = _gamma_states.get(key)
-                if state is not None:
-                    values[key] = _gamma_state_value(state, now)
-                    if state["dur"] > 0 and now < state["t0"] + state["dur"]:
+                gstate = _gamma_states.get(key)
+                if gstate is not None:
+                    values[key] = _gamma_state_value(gstate, now)
+                    if (gstate["dur"] > 0
+                            and now < gstate["t0"] + gstate["dur"]):
                         fading = True
                 else:
-                    values[key] = monitor_gamma_pair(vals, show_contrast)
+                    values[key] = monitor_gamma_pair(
+                        vals, state.show_contrast)
             force = _gamma["force"]
             _gamma["force"] = False
             due = _gamma["restore_due"]
@@ -1819,8 +1812,6 @@ def refresh_monitors():
             state.order = list(outcome.monitors)
             state.target = outcome.target
             state.all_values = all_values
-            state.dim_all = dim_all
-            state.show_contrast = show_contrast
             state.set_original_map(outcome.originals)
             state.orphan_last_applied = {
                 key: value for key, value in old_last.items()
@@ -2032,7 +2023,7 @@ def _stop_display_watcher():
     _watcher_hwnd = None
 
 def _commit_user_mode():
-    global preset_active, preset_snapshot, dim_all, _state_revision
+    global preset_active, preset_snapshot, _state_revision
     with _monitor_lock:
         if preset_snapshot:
             if target != "all":
@@ -2043,10 +2034,10 @@ def _commit_user_mode():
                 for key, val in preset_snapshot.get("dim_monitors", {}).items():
                     if key != target and key in dim_values:
                         dim_values[key] = val
-                dim_all = preset_snapshot.get("dim_all", dim_all)
+                state.dim_all = preset_snapshot.get(
+                    "dim_all", state.dim_all)
         preset_active = False
         preset_snapshot = None
-        _sync_state_dims()
         _state_revision += 1
     schedule_save()
 
@@ -2090,7 +2081,7 @@ def set_contrast(val):
     update_popup_labels_and_sliders()
 
 def toggle_preset():
-    global preset_active, preset_snapshot, dim_all, _state_revision
+    global preset_active, preset_snapshot, _state_revision
     global current_brightness, current_night_light, current_contrast, current_dim
 
     with _monitor_lock:
@@ -2103,14 +2094,15 @@ def toggle_preset():
             for key, val in preset_snapshot.get("dim_monitors", {}).items():
                 if key in dim_values:
                     dim_values[key] = val
-            dim_all = preset_snapshot.get("dim_all", dim_all)
+            state.dim_all = preset_snapshot.get(
+                "dim_all", state.dim_all)
             preset_snapshot = None
             preset_active = False
         else:
             preset_snapshot = {
                 "all": list(all_values),
                 "monitors": {key: list(monitor_values[key]) for key in keys},
-                "dim_all": dim_all,
+                "dim_all": state.dim_all,
                 "dim_monitors": {key: dim_values.get(key, 0) for key in keys},
             }
             for key in keys:
@@ -2118,12 +2110,11 @@ def toggle_preset():
                 dim_values[key] = 0
             if target == "all":
                 all_values[:] = list(DEFAULT_PRESET)
-                dim_all = 0
+                state.dim_all = 0
             preset_active = True
 
         current_brightness, current_night_light, current_contrast = target_values()
         current_dim = target_dim()
-        _sync_state_dims()
         _state_revision += 1
     update_popup_labels_and_sliders()
     update_tray_icon()
@@ -3921,7 +3912,7 @@ def _refresh_target_ui():
 
 def _set_target(new_target):
     global target, current_brightness, current_night_light, current_contrast
-    global preset_active, preset_snapshot, current_dim, dim_all, _state_revision
+    global preset_active, preset_snapshot, current_dim, _state_revision
     if new_target != "all" and new_target not in monitor_values:
         new_target = "all"
     restored = False
@@ -3934,7 +3925,8 @@ def _set_target(new_target):
             for key, val in preset_snapshot.get("dim_monitors", {}).items():
                 if key in dim_values:
                     dim_values[key] = val
-            dim_all = preset_snapshot.get("dim_all", dim_all)
+            state.dim_all = preset_snapshot.get(
+                "dim_all", state.dim_all)
             preset_active = False
             preset_snapshot = None
             restored = True
@@ -3942,7 +3934,6 @@ def _set_target(new_target):
         state.target = new_target
         current_brightness, current_night_light, current_contrast = target_values()
         current_dim = target_dim()
-        _sync_state_dims()
         _state_revision += 1
     if restored:
         sync_desired_values()
@@ -4059,15 +4050,14 @@ def _set_dim_suppressed(flag):
     _apply_dim_overlays()
 
 def _reset_dim():
-    global dim_all, current_dim, _state_revision
+    global current_dim, _state_revision
     # Resetting dim is a manual change: leave preset mode first (this also
     # restores the preset snapshot), then zero every monitor.
     _commit_user_mode()
     with _monitor_lock:
-        dim_all = 0
+        state.dim_all = 0
         for k in dim_values:
             dim_values[k] = 0
-        _sync_state_dims()
         _state_revision += 1
     current_dim = 0
     _apply_dim_overlays()
@@ -4076,19 +4066,18 @@ def _reset_dim():
     schedule_save()
 
 def _write_target_dim(val):
-    global dim_all, _state_revision
+    global _state_revision
     try:
         val = max(0, min(100, int(val)))
     except Exception:
         val = 0
     with _monitor_lock:
         if target == "all":
-            dim_all = val
+            state.dim_all = val
             for k in list(dim_values):
                 dim_values[k] = val
         elif target in dim_values:
             dim_values[target] = val
-        _sync_state_dims()
         _state_revision += 1
 
 def set_dim(val):
@@ -4414,7 +4403,7 @@ def _show_popup_ui():
 
     def draw_toggle(hover=False):
         tog_canvas.delete("all")
-        if show_contrast:
+        if state.show_contrast:
             col = ACCENT_SOFT_HOVER if hover else ACCENT_SOFT
         else:
             col = BTN_BG_HOVER if hover else BTN_BG
@@ -4423,7 +4412,7 @@ def _show_popup_ui():
 
     def apply_contrast_visibility():
         for wdg in contrast_row_widgets:
-            if show_contrast:
+            if state.show_contrast:
                 wdg.grid()
             else:
                 wdg.grid_remove()
@@ -4434,10 +4423,8 @@ def _show_popup_ui():
         draw_palette_btn()
 
     def on_toggle_contrast(e=None):
-        global show_contrast
         with _monitor_lock:
-            show_contrast = not show_contrast
-            state.show_contrast = show_contrast
+            state.show_contrast = not state.show_contrast
         restore_gamma_for_all_monitors()
         update_tray_icon()
         schedule_save()

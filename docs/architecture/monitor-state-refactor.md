@@ -1,12 +1,11 @@
 # Переход к `MonitorState`, модульная архитектура и тесты `enumerate/refresh`
 
-Статус: **этапы 0–1 реализованы; этап 2a-ii-1 выполнен** (2026-12-04): добавлены
-`eyedim_monitors.py`, `eyedim_refresh.py`, `eyedim_state.py`; startup-парсинг
-`config.json` идёт через `AppState`, `monitor_values`/`all_values` — алиасы
-state-списков. `dim_values`/`original_brightness`/`last_applied_brightness`
-пока глобалы. Добавлены `tests/fakes.py`, `tests/test_monitors.py`,
-`tests/test_refresh.py`, `tests/test_state.py`; всего 123 теста.
-Этапы 2a-ii-2–5 ниже остаются планом.
+Статус: **этапы 0–1 реализованы; этап 2a-ii выполнен (кроме target-зеркала)** (2026-12-04):
+добавлены `eyedim_monitors.py`, `eyedim_refresh.py`, `eyedim_state.py`;
+startup идёт через `AppState`, values/dims/original/last/dim_all/show_contrast
+принадлежат state (через алиасы/прокси), `target` пока зеркало.
+Добавлены `tests/fakes.py`, `tests/test_monitors.py`, `tests/test_refresh.py`,
+`tests/test_state.py`; всего 123 теста. Этапы 2e–5 ниже остаются планом.
 Основание: замечания 3.1–3.2 из `test/Eyedim_замечания_chatgpt_2.txt` и текущая практика
 поддержки `eyedim.pyw` (5 200 строк, один файл; на момент начала было 27 unit-тестов
 только для чистых функций).
@@ -627,7 +626,7 @@ Definition of done для каждого этапа:
    python -m py_compile eyedim.pyw eyedim_core.py eyedim_monitors.py eyedim_refresh.py
    python -m unittest discover -s tests -p "test_*.py" -v
    ```
-   Всего на момент этапа 1 — 86 тестов (с этапом 2a-ii-3 — 123).
+   Всего на момент этапа 1 — 86 тестов (с этапом 2a-ii — 123).
 6. Live-проба: копия приложения с таймером `refresh_monitors()` на двух мониторах —
    refresh завершился без исключений, `original_brightness` перечитан (16/16),
    приложение корректно вышло.
@@ -658,13 +657,12 @@ Definition of done для каждого этапа:
 (`state.monitors[key].values`, `state.all_values`), поэтому существующие чтения
 работают без изменений. Все переприсваивания `monitor_values[key] = ...` заменены
 на in-place `[:]`; `refresh_monitors` пересобирает `state.monitors/order` и алиасы.
-`state.target`, `state.dim_all`/`dims` и `state.show_contrast` синхронизируются
-в точках изменения. `dim_values` — `DimMap`, прокси над `state.monitors[key].dim`;
-`original_brightness`/`last_applied_brightness` — `OriginalMap`/`LastAppliedMap`
-с поддержкой orphan-ключей исчезнувших мониторов. `target`/`dim_all`/`show_contrast`
-пока зеркалируются из глобалов; следующий подэтап 2a-ii-4 — убрать эти зеркала,
-затем 2e — `current_*`/UI. Runtime-мутации значений, dim, original и last уже идут
-через state-прокси.
+`state.dim_all` и `state.show_contrast` теперь единственный источник; `dim_values` —
+`DimMap`, `original_brightness`/`last_applied_brightness` — `OriginalMap`/`LastAppliedMap`
+с поддержкой orphan-ключей. `target` пока остаётся глобалом-зеркалом
+(синхронизируется в `_set_target`/refresh), его перенос — часть 2e вместе с
+`current_*`/UI. Runtime-мутации значений, dim, original, last, dim_all и show_contrast
+уже идут через state.
 
 Проверка: 20 000 случайных конфигов/мониторов/current brightness (включая
 невалидные компоненты `values`) — проекция `AppState` совпала со старой
