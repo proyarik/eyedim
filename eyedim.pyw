@@ -207,16 +207,25 @@ class _MONITORINFO(ctypes.Structure):
                 ("rcWork", wintypes.RECT),
                 ("dwFlags", wintypes.DWORD)]
 
+def _monitor_work_area_at(x, y):
+    try:
+        pt = wintypes.POINT(int(x), int(y))
+        hmon = _user32.MonitorFromPoint(pt, 2)  # MONITOR_DEFAULTTONEAREST
+        mi = _MONITORINFO(cbSize=ctypes.sizeof(_MONITORINFO))
+        if hmon and _user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+            r = mi.rcWork
+            return (int(r.left), int(r.top), int(r.right), int(r.bottom))
+    except Exception:
+        pass
+    return None
+
 def _active_monitor_work_area():
     try:
         pt = wintypes.POINT()
         _user32.GetCursorPos(ctypes.byref(pt))
-        hmon = _user32.MonitorFromPoint(pt, 2)  # MONITOR_DEFAULTTONEAREST
-        mi = _MONITORINFO(cbSize=ctypes.sizeof(_MONITORINFO))
-        if hmon and _user32.GetMonitorInfoW(
-                hmon, ctypes.byref(mi)):
-            r = mi.rcWork
-            return (int(r.left), int(r.top), int(r.right), int(r.bottom))
+        area = _monitor_work_area_at(pt.x, pt.y)
+        if area:
+            return area
     except Exception:
         pass
     try:
@@ -233,7 +242,7 @@ try:
 except Exception:
     pass
 
-APP_VERSION = "v2.3.15"
+APP_VERSION = "v2.3.16"
 DONATE_URL = "https://your-donation-link.com"
 PROJECT_URL = "https://proyarik.github.io/eyedim/"
 
@@ -4279,8 +4288,8 @@ def _show_popup_ui():
     except Exception:
         pass
 
-    wl, wt, wr, wb = _active_monitor_work_area()
-    win.geometry(f"+{wr - pw - int(20 * scale)}+{wb - ph - int(60 * scale)}")
+    x_pos, y_pos = _popup_screen_position(pw, ph)
+    win.geometry(f"+{x_pos}+{y_pos}")
 
     frame = tk.Frame(win, padx=int(16 * scale), pady=int(14 * scale), bg=PANEL_BG)
     win.config(bg=PANEL_BG)
@@ -4468,8 +4477,8 @@ def _show_popup_ui():
             else:
                 wdg.grid_remove()
         h = int(round(popup_height() * scale))
-        wl, wt, wr, wb = _active_monitor_work_area()
-        win.geometry(f"{pw}x{h}+{wr - pw - int(20 * scale)}+{wb - h - int(60 * scale)}")
+        x_pos, y_pos = _popup_screen_position(pw, h)
+        win.geometry(f"{pw}x{h}+{x_pos}+{y_pos}")
         draw_toggle()
         draw_palette_btn()
 
@@ -4798,6 +4807,55 @@ class _MSLLHOOKSTRUCT(ctypes.Structure):
 class _NOTIFYICONIDENTIFIER(ctypes.Structure):
     _fields_ = [("cbSize", wintypes.DWORD), ("hWnd", wintypes.HWND),
                 ("uID", wintypes.UINT), ("guidItem", GUID)]
+
+def _tray_icon_rect():
+    """Return the tray icon rectangle (left, top, right, bottom), or None."""
+    try:
+        icon = tray_icon_ref
+        if icon is None:
+            return None
+        hwnd = getattr(icon, "_hwnd", None)
+        if not hwnd:
+            return None
+        shell32 = _shell32
+        shell32.Shell_NotifyIconGetRect.argtypes = [
+            ctypes.POINTER(_NOTIFYICONIDENTIFIER), ctypes.POINTER(wintypes.RECT)]
+        shell32.Shell_NotifyIconGetRect.restype = ctypes.c_long
+        for uid in (0, id(icon) & 0xFFFFFFFF):
+            nid = _NOTIFYICONIDENTIFIER(
+                cbSize=ctypes.sizeof(_NOTIFYICONIDENTIFIER),
+                hWnd=wintypes.HWND(int(hwnd)), uID=uid)
+            r = wintypes.RECT()
+            if shell32.Shell_NotifyIconGetRect(
+                    ctypes.byref(nid), ctypes.byref(r)) == 0:
+                return (int(r.left), int(r.top), int(r.right), int(r.bottom))
+    except Exception:
+        pass
+    return None
+
+def _popup_screen_position(pw, ph):
+    """Place the popup next to the tray icon, independent of taskbar edge."""
+    icon = _tray_icon_rect()
+    if icon:
+        il, it, ir, ib = icon
+        cx, cy = (il + ir) // 2, (it + ib) // 2
+        area = _monitor_work_area_at(cx, cy) or _active_monitor_work_area()
+        wl, wt, wr, wb = area
+        space_above = it - wt
+        space_below = wb - ib
+        if space_above >= ph + 8 and space_above >= space_below:
+            y = it - ph - 8
+        elif space_below >= ph + 8:
+            y = ib + 8
+        else:
+            y = it - ph - 8 if space_above >= space_below else ib + 8
+        x = ir - pw
+        x = max(wl + 6, min(wr - pw - 6, x))
+        y = max(wt + 6, min(wb - ph - 6, y))
+        return int(x), int(y)
+    wl, wt, wr, wb = _active_monitor_work_area()
+    return (int(max(wl + 6, wr - pw - int(20 * _ui_scale()))),
+            int(max(wt + 6, wb - ph - int(60 * _ui_scale()))))
 
 _LowLevelMouseProc = ctypes.WINFUNCTYPE(wintypes.LPARAM, ctypes.c_int,
                                         wintypes.WPARAM, wintypes.LPARAM)
