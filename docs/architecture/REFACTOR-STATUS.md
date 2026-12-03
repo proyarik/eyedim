@@ -26,11 +26,12 @@
 | `7704a0c` | 3f (частично): `restore_brightness` в `eyedim_brightness` |
 | `b6aa521` | 3f (частично): `VcpWriter` в `eyedim_brightness` |
 | `7ff3fa2` | cleanup: `monitor_values` → `MonitorValuesMap` |
+| `ffbc055` | 3f: `BrightnessWorker` в `eyedim_brightness` |
 
 Проверки на момент чекпоинта:
 
 - `python -m py_compile` всех модулей — OK.
-- `python -m unittest discover -s tests -p "test_*.py"` — **174/174 OK**.
+- `python -m unittest discover -s tests -p "test_*.py"` — **178/178 OK**.
 - PyInstaller `--onedir` собирается, все `eyedim_*` модули в архиве.
 - Live smoke на двух iiyama: старт, popup/tray, set brightness/night/dim, target, refresh,
   offline-монитор, save; после quit яркость 16/16, гамма нейтральна.
@@ -47,13 +48,11 @@
 
 ## Что осталось
 
-1. **3f. Brightness worker**: вынести spring/retry loop в `eyedim_brightness.py`
-   с инъекцией `sbc`/VCP; spring, restore и `VcpWriter` уже вынесены.
-2. **4. UI/tray/app**:
+1. **4. UI/tray/app**:
    - `eyedim_ui/` — popup, sliders, color picker, about, mini-map, panel test;
    - `eyedim_tray.py` — pystray;
    - `eyedim_app.py` с `main()`; `eyedim.pyw` — тонкий entry point.
-3. **5. Уборка**: `monitor_values` уже live-view; остались legacy-обёртки/алиасы,
+2. **5. Уборка**: `monitor_values` уже live-view; остались legacy-обёртки/алиасы,
    если получится убрать; README/CI уже обновлены.
 
 ## Известные nits
@@ -71,7 +70,7 @@
 - Яркость 16/16; гамма нейтральна.
 - Рабочее дерево git чистое, кроме untracked `test/`.
 - Push не делался; тег `v2.3.19` указывает на `7d6c835`.
-- Полный этап 3f–5 не завершён, поэтому компьютер **не выключался**; goal остаётся
+- Полный этап 4–5 не завершён, поэтому компьютер **не выключался**; goal остаётся
   активным для следующего раунда.
 
 ## Как продолжить
