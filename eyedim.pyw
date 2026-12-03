@@ -119,7 +119,10 @@ def _enable_process_dpi_awareness():
 _enable_process_dpi_awareness()
 
 # --- WINAPI PROTOTYPES (64-bit safe) ---
+_winapi_error = None
+
 def _init_winapi():
+    global _winapi_error
     try:
         user32 = ctypes.windll.user32
         gdi32 = ctypes.windll.gdi32
@@ -152,8 +155,12 @@ def _init_winapi():
         user32.SetTimer.restype = ctypes.c_size_t
         user32.KillTimer.argtypes = [wintypes.HWND, ctypes.c_size_t]
         user32.KillTimer.restype = wintypes.BOOL
-    except Exception:
-        pass
+    except Exception as exc:
+        _winapi_error = exc
+        try:
+            _tray_debug(f"winapi prototypes failed: {exc!r}")
+        except Exception:
+            pass
 
 _init_winapi()
 
@@ -165,7 +172,7 @@ try:
 except Exception:
     pass
 
-APP_VERSION = "v2.3.7"
+APP_VERSION = "v2.3.8"
 DONATE_URL = "https://your-donation-link.com"
 PROJECT_URL = "https://proyarik.github.io/eyedim/"
 
@@ -568,29 +575,32 @@ def _assign_sbc_indices(monitors):
     if not isinstance(infos, list):
         infos = []
     used = set()
+
+    def valid_info(pos, info):
+        if not isinstance(info, dict):
+            return None
+        return pos
+
     for m in monitors:
         iface = str(m.get("iface") or "")
         device = str(m.get("device") or "")
         haystack = iface + " " + device
         serial_matches = []
-        for info in infos:
-            try:
-                index = int(info.get("index"))
-            except Exception:
+        for pos, info in enumerate(infos):
+            if valid_info(pos, info) is None:
                 continue
             serial = str(info.get("serial") or "").strip()
             uid = str(info.get("uid") or "").strip()
-            if (serial and serial in haystack) or (
-                    uid and (("UID" + uid) in haystack)):
-                serial_matches.append((index, info))
+            serial_ok = len(serial) >= 4 and serial in haystack
+            uid_ok = len(uid) >= 3 and ("UID" + uid) in haystack
+            if serial_ok or uid_ok:
+                serial_matches.append((pos, info))
         candidates = {}
-        for index, info in serial_matches:
-            candidates[index] = info
+        for pos, info in serial_matches:
+            candidates[pos] = info
         if not candidates:
-            for info in infos:
-                try:
-                    index = int(info.get("index"))
-                except Exception:
+            for pos, info in enumerate(infos):
+                if valid_info(pos, info) is None:
                     continue
                 name = (info.get("name") or "").strip()
                 model = (info.get("model") or "").strip()
@@ -601,23 +611,24 @@ def _assign_sbc_indices(monitors):
                                           or model.lower() in haystack.lower())))
                 if not name_ok:
                     continue
-                candidates[index] = info
+                candidates[pos] = info
         if len(candidates) == 1:
             index, info = next(iter(candidates.items()))
-            m["sbc_index"] = index
-            used.add(index)
-            name = (info.get("name") or "").strip()
-            if name and name != "Generic PnP Monitor":
-                m["name"] = name
+            if index in used:
+                m["sbc_index"] = None
+                _tray_debug(f"sbc: duplicate index {index} for {m.get('name')!r}")
+            else:
+                m["sbc_index"] = index
+                used.add(index)
+                name = (info.get("name") or "").strip()
+                if name and name != "Generic PnP Monitor":
+                    m["name"] = name
         elif len(candidates) > 1:
             m["sbc_index"] = None
             _tray_debug(f"sbc: ambiguous mapping for {m.get('name')} ({len(candidates)} candidates)")
         elif len(monitors) == 1 and len(infos) == 1:
-            try:
-                m["sbc_index"] = int(infos[0].get("index"))
-                used.add(m["sbc_index"])
-            except Exception:
-                m["sbc_index"] = None
+            m["sbc_index"] = 0
+            used.add(0)
         else:
             m["sbc_index"] = None
             _tray_debug(f"sbc: no reliable mapping for {m.get('name')!r} iface={iface!r}")
@@ -1401,7 +1412,9 @@ def gamma_worker():
                 due = _gamma["restore_due"]
 
         values = {}
-        for key, vals in list(monitor_values.items()):
+        with _monitor_lock:
+            monitor_items = list(monitor_values.items())
+        for key, vals in monitor_items:
             values[key] = (vals[1], vals[2])
         if mode == "target":
             for key in keys:
@@ -1463,7 +1476,9 @@ class _VcpWriter:
                 if v is None or v == self.written:
                     continue
                 for _ in range(3):
-                    if dxva2.SetVCPFeature(self.handle, VCP_BRIGHTNESS, v):
+                    with _display_io_lock:
+                        ok = dxva2.SetVCPFeature(self.handle, VCP_BRIGHTNESS, v)
+                    if ok:
                         self.written = v
                         schedule_gamma_restore(GAMMA_RESTORE_DELAY)
                         break
@@ -1577,6 +1592,8 @@ def brightness_worker():
                      for key, val in desired_values.items()
                      if MONITOR_BY_KEY.get(key) is not None]
         for key, val, idx in items:
+            if _shutting_down.is_set():
+                return False
             if idx is None:
                 continue
             try:
@@ -1623,6 +1640,8 @@ def brightness_worker():
             w = BRIGHTNESS_SPRING_DDC if writers else BRIGHTNESS_SPRING_FAST
             broken = False
             for key in list(desired_snapshot):
+                if _shutting_down.is_set():
+                    break
                 target_val = float(desired_snapshot[key])
                 p = pos.get(key, float(last.get(key, target_val)))
                 v = vel.get(key, 0.0)
@@ -1647,6 +1666,7 @@ def brightness_worker():
                 elif m:
                     idx = _sbc_index(m)
                     if idx is None:
+                        last[key] = val
                         continue
                     try:
                         with _display_io_lock:
@@ -1733,6 +1753,7 @@ _popup_icons_ref = None
 def refresh_monitors():
     global MONITORS, MONITOR_BY_KEY, target, monitor_values, dim_values
     global current_brightness, current_night_light, current_contrast, current_dim
+    global _brightness_force
     new = enumerate_monitors()
     if not new:
         return
@@ -1777,6 +1798,8 @@ def refresh_monitors():
         ui_call(_popup_refresh_ref)
         ui_call(update_popup_labels_and_sliders)
     ui_call(update_tray_icon)
+    _brightness_force = True
+    brightness_dirty.set()
 
 def reapply_all():
     if _shutting_down.is_set():
@@ -1913,18 +1936,19 @@ def start_display_watcher():
 
 def _commit_user_mode():
     global preset_active, preset_snapshot, dim_all
-    if preset_snapshot:
-        if target != "all":
-            for key, vals in preset_snapshot["monitors"].items():
-                if key != target and key in monitor_values:
-                    monitor_values[key] = list(vals)
-            all_values[:] = preset_snapshot["all"]
-            for key, val in preset_snapshot.get("dim_monitors", {}).items():
-                if key != target and key in dim_values:
-                    dim_values[key] = val
-            dim_all = preset_snapshot.get("dim_all", dim_all)
-    preset_active = False
-    preset_snapshot = None
+    with _monitor_lock:
+        if preset_snapshot:
+            if target != "all":
+                for key, vals in preset_snapshot["monitors"].items():
+                    if key != target and key in monitor_values:
+                        monitor_values[key] = list(vals)
+                all_values[:] = preset_snapshot["all"]
+                for key, val in preset_snapshot.get("dim_monitors", {}).items():
+                    if key != target and key in dim_values:
+                        dim_values[key] = val
+                dim_all = preset_snapshot.get("dim_all", dim_all)
+        preset_active = False
+        preset_snapshot = None
     schedule_save()
 
 def _write_target_value(pos, val):
@@ -1968,35 +1992,36 @@ def toggle_preset():
     global preset_active, preset_snapshot, dim_all
     global current_brightness, current_night_light, current_contrast, current_dim
 
-    keys = list(monitor_values) if target == "all" else [target]
-    if preset_snapshot is not None:
-        all_values[:] = preset_snapshot["all"]
-        for key, vals in preset_snapshot["monitors"].items():
-            if key in monitor_values:
-                monitor_values[key] = list(vals)
-        for key, val in preset_snapshot.get("dim_monitors", {}).items():
-            if key in dim_values:
-                dim_values[key] = val
-        dim_all = preset_snapshot.get("dim_all", dim_all)
-        preset_snapshot = None
-        preset_active = False
-    else:
-        preset_snapshot = {
-            "all": list(all_values),
-            "monitors": {key: list(monitor_values[key]) for key in keys},
-            "dim_all": dim_all,
-            "dim_monitors": {key: dim_values.get(key, 0) for key in keys},
-        }
-        for key in keys:
-            monitor_values[key] = list(DEFAULT_PRESET)
-            dim_values[key] = 0
-        if target == "all":
-            all_values[:] = list(DEFAULT_PRESET)
-            dim_all = 0
-        preset_active = True
+    with _monitor_lock:
+        keys = list(monitor_values) if target == "all" else [target]
+        if preset_snapshot is not None:
+            all_values[:] = preset_snapshot["all"]
+            for key, vals in preset_snapshot["monitors"].items():
+                if key in monitor_values:
+                    monitor_values[key] = list(vals)
+            for key, val in preset_snapshot.get("dim_monitors", {}).items():
+                if key in dim_values:
+                    dim_values[key] = val
+            dim_all = preset_snapshot.get("dim_all", dim_all)
+            preset_snapshot = None
+            preset_active = False
+        else:
+            preset_snapshot = {
+                "all": list(all_values),
+                "monitors": {key: list(monitor_values[key]) for key in keys},
+                "dim_all": dim_all,
+                "dim_monitors": {key: dim_values.get(key, 0) for key in keys},
+            }
+            for key in keys:
+                monitor_values[key] = list(DEFAULT_PRESET)
+                dim_values[key] = 0
+            if target == "all":
+                all_values[:] = list(DEFAULT_PRESET)
+                dim_all = 0
+            preset_active = True
 
-    current_brightness, current_night_light, current_contrast = target_values()
-    current_dim = target_dim()
+        current_brightness, current_night_light, current_contrast = target_values()
+        current_dim = target_dim()
     update_popup_labels_and_sliders()
     update_tray_icon()
     sync_desired_values()
@@ -4012,12 +4037,13 @@ def _reset_dim():
 
 def _write_target_dim(val):
     global dim_all
-    if target == "all":
-        dim_all = val
-        for k in list(dim_values):
-            dim_values[k] = val
-    elif target in dim_values:
-        dim_values[target] = val
+    with _monitor_lock:
+        if target == "all":
+            dim_all = val
+            for k in list(dim_values):
+                dim_values[k] = val
+        elif target in dim_values:
+            dim_values[target] = val
 
 def set_dim(val):
     global current_dim
@@ -4685,6 +4711,7 @@ _LowLevelMouseProc = ctypes.WINFUNCTYPE(wintypes.LPARAM, ctypes.c_int,
                                         wintypes.WPARAM, wintypes.LPARAM)
 _wheel_tid = None
 _wheel_armed = False
+_wheel_timer_failed = False
 
 def _wheel_apply(steps):
     if _shutting_down.is_set() or steps == 0:
@@ -4699,7 +4726,7 @@ def _wheel_apply(steps):
         set_brightness(val)
 
 def _wheel_thread_main(ready):
-    global _wheel_tid, _wheel_armed
+    global _wheel_tid, _wheel_armed, _wheel_timer_failed
     user32 = ctypes.windll.user32
     user32.SetWindowsHookExW.restype = ctypes.c_void_p
     user32.SetWindowsHookExW.argtypes = [ctypes.c_int, _LowLevelMouseProc,
@@ -4795,7 +4822,7 @@ def _wheel_thread_main(ready):
     try:
         while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
             if msg.message == WM_APP_WHEEL_ARM:
-                if _shutting_down.is_set():
+                if _shutting_down.is_set() or _wheel_timer_failed:
                     continue
                 if not icon_rect():
                     pt = wintypes.POINT()
@@ -4812,6 +4839,7 @@ def _wheel_thread_main(ready):
                     timer = user32.SetTimer(None, 0, WHEEL_POLL_MS, None)
                     if not timer:
                         _tray_debug("wheel: SetTimer failed; disarming")
+                        _wheel_timer_failed = True
                         disarm()
                         continue
                 _wheel_armed = True
