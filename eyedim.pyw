@@ -115,7 +115,7 @@ try:
 except Exception:
     pass
 
-APP_VERSION = "v2.3.5"
+APP_VERSION = "v2.3.6"
 DONATE_URL = "https://your-donation-link.com"
 PROJECT_URL = "https://proyarik.github.io/eyedim/"
 
@@ -2256,12 +2256,10 @@ def _hwnd_inside(hwnd, top):
     if not hwnd or not top:
         return False
     try:
-        if hwnd == top:
-            return True
         user32 = ctypes.windll.user32
-        if user32.IsChild(top, hwnd):
-            return True
-        return user32.GetAncestor(hwnd, 2) == top
+        rh = user32.GetAncestor(hwnd, 2) or hwnd
+        rt = user32.GetAncestor(top, 2) or top
+        return rh == rt
     except Exception:
         return False
 
@@ -2970,7 +2968,6 @@ def _show_color_picker_ui():
                 pass
             _color_focus_job = None
 
-    win.bind("<FocusOut>", _on_color_focus_out, add="+")
     win.bind("<FocusIn>", lambda e: _cancel_color_focus(), add="+")
     win.deiconify()
     win.focus_force()
@@ -4164,7 +4161,6 @@ def _show_popup_ui():
     win.focus_force()
     _raise_popup_above_dim()
     _fade_in_window(win)
-    _start_popup_watch()
     _start_mouse_watch()
 
 PANEL_TEST_SOLIDS = [(0, 0, 0), (255, 255, 255), (255, 0, 0),
