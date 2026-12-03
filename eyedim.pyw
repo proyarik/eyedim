@@ -97,13 +97,13 @@ import time
 from collections import OrderedDict
 
 from eyedim_core import (
-    dim_alpha as _dim_alpha,
     gamma_pairs_for_monitors,
     gamma_state_value as _gamma_state_value,
     monitor_gamma_pair,
     plan_brightness_restore,
 )
 from eyedim_brightness import advance_brightness
+from eyedim_dimming import DimController
 from eyedim_gamma import apply_gamma_pairs
 from eyedim_winapi import Win32GammaApi
 from eyedim_monitors import (
@@ -3862,9 +3862,6 @@ def _set_target(new_target):
     update_tray_icon()
     schedule_save()
 
-_dim_windows = {}
-_dim_suppressed = False
-
 def _dim_root_hwnd(w):
     try:
         child = w.winfo_id()
@@ -3924,47 +3921,24 @@ def _raise_popup_above_dim():
         except Exception:
             pass
 
+dim_controller = DimController(
+    _create_dim_window,
+    lambda: MONITORS,
+    lambda key: dim_values.get(key, 0),
+    _make_click_through,
+    _dim_root_hwnd,
+    _raise_popup_above_dim,
+    _tray_debug,
+)
+
 def _apply_dim_overlays():
-    for m in MONITORS:
-        w = _dim_windows.get(m["key"])
-        if w is None:
-            continue
-        pct = 0 if _dim_suppressed else dim_values.get(m["key"], 0)
-        try:
-            w.attributes("-alpha", _dim_alpha(pct))
-            _make_click_through(_dim_root_hwnd(w))
-        except Exception:
-            pass
+    dim_controller.apply()
 
 def _rebuild_dim_overlays():
-    keys = {m["key"] for m in MONITORS}
-    for k in list(_dim_windows):
-        if k not in keys:
-            w = _dim_windows.pop(k)
-            try:
-                w.destroy()
-            except Exception:
-                pass
-    for m in MONITORS:
-        l, t, r, b = m["rect"]
-        w = _dim_windows.get(m["key"])
-        if w is not None and w.winfo_exists():
-            try:
-                w.geometry(f"{r - l}x{b - t}+{l}+{t}")
-            except Exception:
-                pass
-            continue
-        try:
-            _dim_windows[m["key"]] = _create_dim_window(m)
-        except Exception:
-            pass
-    _apply_dim_overlays()
-    _raise_popup_above_dim()
+    dim_controller.rebuild()
 
 def _set_dim_suppressed(flag):
-    global _dim_suppressed
-    _dim_suppressed = bool(flag)
-    _apply_dim_overlays()
+    dim_controller.set_suppressed(flag)
 
 def _reset_dim():
     global _state_revision
@@ -4505,7 +4479,7 @@ def _open_panel_test():
     global panel_test_windows, _panel_test_hint_job
     close_popup()
     close_about()
-    prev_suppressed = _dim_suppressed
+    prev_suppressed = dim_controller.suppressed
     screens = []
     gamma_applied = False
     try:
@@ -4673,12 +4647,7 @@ def quit_app(icon, item):
             close_panel_test(restore_gamma=False)
             close_popup()
             close_about()
-            for w in list(_dim_windows.values()):
-                try:
-                    w.destroy()
-                except Exception:
-                    pass
-            _dim_windows.clear()
+            dim_controller.destroy()
             try:
                 root_window.quit()
                 root_window.destroy()
