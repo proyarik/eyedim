@@ -22,6 +22,12 @@ from fakes import FakeBrightnessApi, FakeMonitorApi, RecordingLogger  # noqa: E4
 
 
 class TestEnumerateMonitors(unittest.TestCase):
+    def test_complete_flag(self):
+        self.assertTrue(EnumerationResult(()).complete)
+        self.assertFalse(EnumerationResult((), ("boom",)).complete)
+        self.assertFalse(
+            EnumerationResult((), used_fallback=True).complete)
+
     def _two_display_api(self, logger=None):
         return FakeMonitorApi(
             raw=[(1, (1920, 0, 3840, 1080)),

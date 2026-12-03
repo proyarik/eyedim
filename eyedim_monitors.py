@@ -42,6 +42,10 @@ class EnumerationResult:
     failures: tuple[str, ...] = ()
     used_fallback: bool = False
 
+    @property
+    def complete(self) -> bool:
+        return not self.failures and not self.used_fallback
+
 
 @dataclass(frozen=True)
 class SbcMatch:
@@ -50,6 +54,13 @@ class SbcMatch:
     method: str | None
     name: str | None
     warning: str | None = None
+
+
+@dataclass(frozen=True)
+class MonitorEnumeration:
+    result: EnumerationResult
+    matches: tuple[SbcMatch, ...]
+    monitors: tuple[dict[str, Any], ...]
 
 
 class MonitorApi(Protocol):
@@ -342,11 +353,11 @@ def monitor_dicts(result: EnumerationResult,
     return out
 
 
-def enumerate_monitor_dicts(logger: Logger | None = None,
-                            api: MonitorApi | None = None,
-                            brightness_api: BrightnessApi | None = None
-                            ) -> list[dict[str, Any]]:
-    """Legacy-style entry point used by eyedim.pyw during the migration."""
+def enumerate_monitor_snapshot(
+        logger: Logger | None = None,
+        api: MonitorApi | None = None,
+        brightness_api: BrightnessApi | None = None) -> MonitorEnumeration:
+    """Enumerate monitors, map SBC indices and return all details."""
     result = enumerate_monitors(api=api, logger=logger)
     infos: Iterable[Mapping[str, Any]] = []
     try:
@@ -373,4 +384,17 @@ def enumerate_monitor_dicts(logger: Logger | None = None,
         _log(logger,
              f"monitor: duplicate key {key}; SBC control disabled for "
              "these displays")
-    return monitors
+    return MonitorEnumeration(
+        result=result,
+        matches=tuple(matches),
+        monitors=tuple(monitors))
+
+
+def enumerate_monitor_dicts(logger: Logger | None = None,
+                            api: MonitorApi | None = None,
+                            brightness_api: BrightnessApi | None = None
+                            ) -> list[dict[str, Any]]:
+    """Legacy-style entry point used by eyedim.pyw during the migration."""
+    snapshot = enumerate_monitor_snapshot(
+        logger=logger, api=api, brightness_api=brightness_api)
+    return list(snapshot.monitors)

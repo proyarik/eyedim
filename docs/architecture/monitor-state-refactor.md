@@ -1,8 +1,9 @@
 # Переход к `MonitorState`, модульная архитектура и тесты `enumerate/refresh`
 
-Статус: **этап 0 реализован** (2026-12-04): добавлен `eyedim_monitors.py`, `eyedim.pyw`
-переведён на него, добавлены `tests/fakes.py` и `tests/test_monitors.py`; всего 61 тест.
-Этапы 1–5 ниже остаются планом.
+Статус: **этапы 0–1 реализованы** (2026-12-04): добавлены `eyedim_monitors.py`,
+`eyedim_refresh.py`; `eyedim.pyw` переведён на них; добавлены `tests/fakes.py`,
+`tests/test_monitors.py`, `tests/test_refresh.py`; всего 86 тестов.
+Этапы 2–5 ниже остаются планом.
 Основание: замечания 3.1–3.2 из `test/Eyedim_замечания_chatgpt_2.txt` и текущая практика
 поддержки `eyedim.pyw` (5 200 строк, один файл; на момент начала было 27 unit-тестов
 только для чистых функций).
@@ -204,7 +205,8 @@ PyInstaller-команду и путь `eyedim.pyw`. Пакет `eyedim/` — в
 |---|---|---|
 | `eyedim_core.py` | чистые функции: clamp, gamma ramp, интерполяция, dim alpha, plan restore | stdlib |
 | `eyedim_winapi.py` | загрузка DLL, прототипы, `GetSystemMetrics`, `SetDeviceGammaRamp`, DDC-хелперы | ctypes, pywin32 |
-| `eyedim_monitors.py` | `RawMonitor`, `EnumerationResult`, `map_sbc_indices`, `enumerate`, `plan_refresh` | core, winapi, `BrightnessApi` |
+| `eyedim_monitors.py` | `RawMonitor`, `EnumerationResult`, `MonitorEnumeration`, `map_sbc_indices`, `enumerate`, `monitor_dicts` | core, winapi, `BrightnessApi` |
+| `eyedim_refresh.py` | `plan_refresh`: снимок текущего состояния + enumeration → outcome | core, monitors |
 | `eyedim_state.py` | `MonitorState`, `AppState`, `Selection`, `PresetSnapshot`, инварианты, `to/from_config` | core |
 | `eyedim_settings.py` | чтение/запись `config.json`, debounce, миграции | state |
 | `eyedim_gamma.py` | gamma worker, fade, применение ramp | state snapshot, winapi |
@@ -353,9 +355,11 @@ generator-падение ловится, не-строковые `Device`/`iface
 Критерии: на нормальных данных приложение ведёт себя как раньше, тесты не трогают
 железо, `python -m unittest` зелёный.
 
-### Этап 1. Чистый планировщик `refresh` + тесты (средний риск)
+### Этап 1. Чистый планировщик `refresh` + тесты — реализован
 
-В `eyedim_monitors.py` (или `eyedim_refresh.py`) добавить:
+Файлы: `eyedim_refresh.py`, `tests/test_refresh.py`;
+в `eyedim_monitors.py` добавлен `enumerate_monitor_snapshot()` (полный результат
+enumeration + matches + dicts) и свойство `EnumerationResult.complete`.
 
 ```python
 @dataclass(frozen=True)
@@ -370,7 +374,7 @@ class RefreshInput:
     monitors: Mapping[str, MonitorView]
     target: str
     all_values: tuple[int, int, int]
-    dim_all: int
+    originals: Mapping[str, int | None] | None = None  # сохраняет offline-записи
 
 @dataclass(frozen=True)
 class RefreshedMonitor:
@@ -382,6 +386,7 @@ class RefreshedMonitor:
 @dataclass(frozen=True)
 class RefreshOutcome:
     monitors: dict[str, RefreshedMonitor]
+    originals: dict[str, int | None]  # включает записи исчезнувших мониторов
     target: str
     added: tuple[str, ...]
     removed: tuple[str, ...]
@@ -390,31 +395,35 @@ class RefreshOutcome:
     changed: bool
 
 def plan_refresh(state: RefreshInput,
-                 enum: EnumerationResult,
-                 matches: Sequence[SbcMatch],
-                 read_brightness: Callable[[int], int | None]) -> RefreshOutcome: ...
+                 new_monitors: Sequence[Mapping[str, Any]],
+                 read_brightness: Callable[[int], int | None],
+                 complete: bool = True) -> RefreshOutcome: ...
 ```
 
 `plan_refresh` чистый, кроме инжектированного `read_brightness`; блокировка
-`_display_io_lock` — ответственность переданного адаптера/обёртки, а не планировщика.
-Метаданные (name/rect/primary) для применения берутся из `enum` + `matches` по ключу.
+`_display_io_lock` — ответственность обёртки в `eyedim.pyw`, а не планировщика.
+Метаданные (name/rect/primary) для применения берутся из `enumerate_monitor_snapshot()`.
 
-Правила:
+Правила (реализованы):
 
 1. При неполном enumeration (`failures` или `used_fallback`) и уже известных мониторах —
    **не делать деструктивный refresh**: вернуть `changed=False`/warnings, состояние сохранить.
-   Это защищает от потери настроек при временном сбое.
+   `refresh_monitors` дополнительно выходит до применения.
 2. Новый монитор: `values = all_values`, `dim = 0` (как сейчас; переход на `dim_all` —
    отдельное решение и тест в этапе 2), `original` читается через
    `read_brightness(sbc_index)` только если индекс есть.
 3. `original` 0 — валиден; значения вне 0–100 → `None`.
-4. Пропавший монитор: в этапе 1 удаляется (как сейчас), `target` → `all`, если он был выбран.
+4. Пропавший монитор: в этапе 1 удаляется (как сейчас), `target` → `all`, если он был выбран;
+   `originals` для него сохраняется.
 5. Порядок и `added/removed` детерминированы; повторный вызов идемпотентен.
 6. `read_brightness` вызывается только для новых/нулевых original; ошибки → `None` + warning.
 
-`refresh_monitors` переписывается в тонкую обёртку: собрать `RefreshInput` из текущих
-глобальных словарей (пока они есть), вызвать `plan_refresh`, применить outcome, обновить
-`current_*`, `desired_values`, UI и workers. Это уже даёт тестируемость refresh без Tk.
+`refresh_monitors` переписан в тонкую обёртку: снимок `RefreshInput`, `plan_refresh`,
+применение outcome, обновление `current_*`, `desired_values`, UI и workers.
+Дополнительно введён `_state_revision`: снимок фиксирует ревизию, а применение outcome
+проверяет её под `_monitor_lock`. Если пользователь изменил яркость/dim/target, пока
+читалась яркость, outcome не применяется; refresh повторяется позже. Тесты: 24 сценария;
+всего в проекте 86 тестов.
 
 Критерии: hotplug/повторный refresh работает как раньше; при сбое enumeration настройки
 не теряются; тесты покрывают 10+ сценариев.
@@ -519,7 +528,7 @@ class FakeBrightnessApi:
 | R9 | выбранный монитор пропал | `target_after == "all"` |
 | R10 | повторный refresh | идемпотентен, порядок стабилен |
 | R11 | два новых монитора | читаются оба, значения не смешиваются |
-| R12 | `read_brightness` не вызывается параллельно с записью яркости | интеграционный тест обёртки `SbcBrightnessApi`/`_display_io_lock`; планировщик получает уже сериализованный адаптер |
+| R12 | `read_brightness` не вызывается параллельно с записью яркости | покрыто live-smoke и ревью обёртки `read_brightness`/`_display_io_lock`; отдельного unit-теста нет, т.к. это app-level код |
 | R13 | last_applied/оригиналы не сбрасываются у существующих | сохраняются |
 | R14 | config roundtrip (этап 2) | values/dim/original/offline переживают save/load |
 | R15 | target=all и offline-монитор (этап 2) | offline не участвует в максимуме |
@@ -555,8 +564,8 @@ class FakeBrightnessApi:
 
 | Этап | Оценка | Риск |
 |---|---|---|
-| 0. Модуль enumerate + тесты | 0.5–1 день | низкий |
-| 1. Планировщик refresh + тесты | 1 день | средний |
+| 0. Модуль enumerate + тесты | 0.5–1 день | низкий (готово) |
+| 1. Планировщик refresh + тесты | 1 день | средний (готово) |
 | 2. AppState (2a–2f) | 3–4 дня | высокий |
 | 3. Сервисы gamma/brightness/dim/settings | 2–3 дня | средний |
 | 4. UI/tray/entry point | 2 дня | средний |
@@ -595,3 +604,28 @@ Definition of done для каждого этапа:
    ```
 6. Ручной smoke: два монитора, старт, hotplug, Esc из теста матрицы, выход.
 7. Убедиться, что `eyedim_core.py`/`eyedim_monitors.py` попадают в PyInstaller-сборку.
+
+## 13. Второй PR (этап 1) — чек-лист (реализован)
+
+1. `eyedim_refresh.py`: `MonitorView`, `RefreshInput`, `RefreshedMonitor`,
+   `RefreshOutcome`, `plan_refresh`.
+2. `eyedim_monitors.py`: `EnumerationResult.complete`, `MonitorEnumeration`,
+   `enumerate_monitor_snapshot`.
+3. `eyedim.pyw`: `refresh_monitors` собирает `RefreshInput`, вызывает `plan_refresh`,
+   применяет outcome; при неполном enumeration и наличии текущих мониторов — выход
+   без изменений.
+4. `tests/test_refresh.py`: 24 сценария (no-op, add/remove, target reset,
+   original 0/None/101, read exception, missing/bad index, incomplete enumeration,
+   idempotency, duplicates).
+5. Проверки:
+   ```powershell
+   python -m py_compile eyedim.pyw eyedim_core.py eyedim_monitors.py eyedim_refresh.py
+   python -m unittest discover -s tests -p "test_*.py" -v
+   ```
+   Всего 86 тестов.
+6. Live-проба: копия приложения с таймером `refresh_monitors()` на двух мониторах —
+   refresh завершился без исключений, `original_brightness` перечитан (16/16),
+   приложение корректно вышло.
+7. Live-проба гонки F1: во время `get_brightness` вызывается `set_brightness(77)`;
+   refresh обнаружил смену `_state_revision`, не применил старый outcome, значения 77
+   сохранились, в логе `state changed while reading monitors; retrying later`.

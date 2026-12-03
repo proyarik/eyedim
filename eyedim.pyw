@@ -109,9 +109,11 @@ from eyedim_core import (
 )
 from eyedim_monitors import (
     enumerate_monitor_dicts,
+    enumerate_monitor_snapshot,
     enumerate_monitors,
     sbc_index as _sbc_index,
 )
+from eyedim_refresh import MonitorView, RefreshInput, plan_refresh
 
 # --- SYSTEM CONSTANTS ---
 DWMWA_WINDOW_CORNER_PREFERENCE = 33
@@ -565,6 +567,7 @@ _monitor_lock = threading.RLock()
 _display_io_lock = threading.Lock()
 _exiting = False
 _quit_lock = threading.Lock()
+_state_revision = 0
 
 def load_config():
     try:
@@ -1781,46 +1784,74 @@ _popup_icons_ref = None
 def refresh_monitors():
     global MONITORS, MONITOR_BY_KEY, target, monitor_values, dim_values
     global current_brightness, current_night_light, current_contrast, current_dim
-    global _brightness_force
-    new = enumerate_monitor_dicts(logger=_tray_debug)
-    if not new:
+    global original_brightness, _brightness_force, _state_revision
+    enum = enumerate_monitor_snapshot(logger=_tray_debug)
+    if not enum.monitors:
         return
     with _monitor_lock:
-        old = dict(monitor_values)
-        old_dims = dict(dim_values)
-    fresh = {}
-    new_originals = {}
-    for m in new:
-        fresh[m["key"]] = list(old.get(m["key"], all_values))
-        if (m["key"] not in original_brightness
-                or original_brightness.get(m["key"]) is None):
-            idx = _sbc_index(m)
-            if idx is None:
-                new_originals[m["key"]] = None
-            else:
-                try:
-                    with _display_io_lock:
-                        got = sbc.get_brightness(display=idx)
-                    new_originals[m["key"]] = _valid_original_brightness(
-                        got[0] if got else None)
-                except Exception:
-                    new_originals[m["key"]] = None
+        refresh_input = RefreshInput(
+            monitors={
+                key: MonitorView(
+                    key=key,
+                    values=tuple(vals),
+                    dim=dim_values.get(key, 0),
+                    original=original_brightness.get(key),
+                )
+                for key, vals in monitor_values.items()
+            },
+            target=target,
+            all_values=tuple(all_values),
+            originals=dict(original_brightness),
+        )
+        revision = _state_revision
+        has_monitors = bool(refresh_input.monitors)
+    if not enum.result.complete and has_monitors:
+        _tray_debug("refresh: incomplete monitor enumeration; keeping current state")
+        return
+
+    def read_brightness(index):
+        with _display_io_lock:
+            got = sbc.get_brightness(display=index)
+        return got[0] if got else None
+
+    outcome = plan_refresh(
+        refresh_input, enum.monitors, read_brightness,
+        complete=enum.result.complete)
+    for warning in outcome.warnings:
+        _tray_debug(warning)
+    new = [m for m in enum.monitors if m["key"] in outcome.monitors]
+    if not new and outcome.monitors:
+        _tray_debug(
+            "refresh: no enumerated monitors matched current state; "
+            "keeping current state")
+        return
+    conflict = False
     with _monitor_lock:
-        original_brightness.update(new_originals)
-        MONITORS = new
-        MONITOR_BY_KEY = {m["key"]: m for m in new}
-        monitor_values = fresh
-        dim_values = {key: old_dims.get(key, 0) for key in monitor_values}
-        target_lost = target != "all" and target not in monitor_values
-        if target_lost:
-            target = "all"
-        current_brightness, current_night_light, current_contrast = target_values()
-        current_dim = target_dim()
-        for key in list(desired_values):
-            if key not in monitor_values:
-                desired_values.pop(key, None)
-        for key in monitor_values:
-            desired_values.setdefault(key, monitor_values[key][0])
+        if _state_revision != revision:
+            conflict = True
+        else:
+            original_brightness = dict(outcome.originals)
+            MONITORS = new
+            MONITOR_BY_KEY = {m["key"]: m for m in new}
+            monitor_values = {
+                key: list(rm.values) for key, rm in outcome.monitors.items()}
+            dim_values = {
+                key: rm.dim for key, rm in outcome.monitors.items()}
+            target = outcome.target
+            current_brightness, current_night_light, current_contrast = target_values()
+            current_dim = target_dim()
+            for key in list(desired_values):
+                if key not in monitor_values:
+                    desired_values.pop(key, None)
+            for key in monitor_values:
+                desired_values.setdefault(key, monitor_values[key][0])
+            _state_revision += 1
+    if conflict:
+        _tray_debug(
+            "refresh: state changed while reading monitors; retrying later")
+        _monitors_dirty.set()
+        schedule_reapply((1.0,))
+        return
     ui_call(_rebuild_dim_overlays)
     if _popup_refresh_ref:
         ui_call(_popup_refresh_ref)
@@ -2011,7 +2042,7 @@ def _stop_display_watcher():
     _watcher_hwnd = None
 
 def _commit_user_mode():
-    global preset_active, preset_snapshot, dim_all
+    global preset_active, preset_snapshot, dim_all, _state_revision
     with _monitor_lock:
         if preset_snapshot:
             if target != "all":
@@ -2025,9 +2056,11 @@ def _commit_user_mode():
                 dim_all = preset_snapshot.get("dim_all", dim_all)
         preset_active = False
         preset_snapshot = None
+        _state_revision += 1
     schedule_save()
 
 def _write_target_value(pos, val):
+    global _state_revision
     with _monitor_lock:
         if target == "all":
             all_values[pos] = val
@@ -2035,6 +2068,7 @@ def _write_target_value(pos, val):
                 vals[pos] = val
         else:
             monitor_values[target][pos] = val
+        _state_revision += 1
 
 def set_brightness(val, send_system=True):
     global current_brightness
@@ -2065,7 +2099,7 @@ def set_contrast(val):
     update_popup_labels_and_sliders()
 
 def toggle_preset():
-    global preset_active, preset_snapshot, dim_all
+    global preset_active, preset_snapshot, dim_all, _state_revision
     global current_brightness, current_night_light, current_contrast, current_dim
 
     with _monitor_lock:
@@ -2098,6 +2132,7 @@ def toggle_preset():
 
         current_brightness, current_night_light, current_contrast = target_values()
         current_dim = target_dim()
+        _state_revision += 1
     update_popup_labels_and_sliders()
     update_tray_icon()
     sync_desired_values()
@@ -3894,7 +3929,7 @@ def _refresh_target_ui():
 
 def _set_target(new_target):
     global target, current_brightness, current_night_light, current_contrast
-    global preset_active, preset_snapshot, current_dim, dim_all
+    global preset_active, preset_snapshot, current_dim, dim_all, _state_revision
     if new_target != "all" and new_target not in monitor_values:
         new_target = "all"
     restored = False
@@ -3914,6 +3949,7 @@ def _set_target(new_target):
         target = new_target
         current_brightness, current_night_light, current_contrast = target_values()
         current_dim = target_dim()
+        _state_revision += 1
     if restored:
         sync_desired_values()
         enqueue_brightness(None, force=True)
@@ -4029,7 +4065,7 @@ def _set_dim_suppressed(flag):
     _apply_dim_overlays()
 
 def _reset_dim():
-    global dim_all, current_dim
+    global dim_all, current_dim, _state_revision
     # Resetting dim is a manual change: leave preset mode first (this also
     # restores the preset snapshot), then zero every monitor.
     _commit_user_mode()
@@ -4037,6 +4073,7 @@ def _reset_dim():
         dim_all = 0
         for k in dim_values:
             dim_values[k] = 0
+        _state_revision += 1
     current_dim = 0
     _apply_dim_overlays()
     update_popup_labels_and_sliders()
@@ -4044,7 +4081,7 @@ def _reset_dim():
     schedule_save()
 
 def _write_target_dim(val):
-    global dim_all
+    global dim_all, _state_revision
     with _monitor_lock:
         if target == "all":
             dim_all = val
@@ -4052,6 +4089,7 @@ def _write_target_dim(val):
                 dim_values[k] = val
         elif target in dim_values:
             dim_values[target] = val
+        _state_revision += 1
 
 def set_dim(val):
     global current_dim
