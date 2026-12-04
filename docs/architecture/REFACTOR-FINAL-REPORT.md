@@ -8,7 +8,7 @@ tray-меню, panel test, слайдер, цвета/изображения, la
 color-picker helpers. Полный UI-split (popup и color picker как окна) и
 остаток stage 5 остаются.
 
-Состояние на чекпоинте: **308/308 unittest OK**, `py_compile` всех модулей,
+Состояние на чекпоинте: **313/313 unittest OK**, `py_compile` всех модулей,
 PyInstaller `--onedir` собирается, exe стартует и показывает трей; после
 проверок яркость 16/16, гамма нейтральна, процессов Eyedim нет.
 `eyedim.pyw` — тонкий entry point, `import eyedim_app` не поднимает Tk/трей.
@@ -41,18 +41,17 @@ display watcher и запуском Tk/трея.
 - `save_config` сериализует state (`to_config`) с orphan-ключами.
 - Brightness worker/VCP writer/gamma/restore/dim controller/tray menu/About
   вынесены без изменения поведения; каждый подэтап проверен reviewer’ом.
-- 308 тестов: state/refresh/monitors/settings/gamma/brightness/winapi/dimming/
+- 313 тестов: state/refresh/monitors/settings/gamma/brightness/winapi/dimming/
   UI-color/layout/slider/labels/fonts/about/images/scale/widgets/tray/entry/
-  color-picker/panel-pattern/panel-controller helpers.
+  color-picker/dialog/panel-pattern/panel-controller helpers.
 
 ## Что осталось (следующая сессия)
 
 1. **Stage 3 остаток**: display watcher и остальные ctypes-обвязки из
    `eyedim.pyw` → `eyedim_winapi.py`; app-level тесты/harness.
 2. **Stage 4**:
-   - entry point split и panel test уже сделаны;
-   - popup UI → `eyedim_ui/popup.py`;
-   - color picker UI → `eyedim_ui/color_picker_dialog.py`.
+   - entry point, panel test и color picker уже сделаны;
+   - popup UI → `eyedim_ui/popup.py`.
 3. **Stage 5**: убрать legacy-алиасы/обёртки, финальный README/CI/чек-лист;
    push/tag — по запросу.
 
