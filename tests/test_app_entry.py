@@ -38,6 +38,17 @@ class TestEntryPoint(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "123 123")
 
+    def test_popup_key_wrapper_returns_break(self):
+        code = (
+            "import eyedim_app; "
+            "eyedim_app._popup_impl.popup_key = lambda app, event: 'break'; "
+            "print(eyedim_app._popup_key(None))")
+        result = subprocess.run(
+            [sys.executable, "-c", code], cwd=ROOT,
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "break")
+
 
 if __name__ == "__main__":
     unittest.main()

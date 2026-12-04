@@ -2336,30 +2336,7 @@ def _monitor_photo(m, bw, bh, active, hover):
     return _ui_photo(key, bw, bh, paint)
 
 def _draw_mini_map(canvas=None, width=None, height=None):
-    global _mini_hit_boxes
-    c = canvas if canvas is not None else mini_map_canvas_ref
-    if c is None:
-        return
-    try:
-        cw = width or c.winfo_width()
-        ch = height or c.winfo_height()
-        if cw <= 1 or ch <= 1:
-            s = _ui_scale()
-            cw, ch = int(MINI_W * s), int(MINI_H * s)
-        c.delete("all")
-        _mini_hit_boxes = []
-        for m, x0, y0, x1, y1 in _mini_map_boxes(cw, ch):
-            active = (state.target == "all" or state.target == m["key"])
-            hover = (_mini_hover_key == m["key"]) and not active
-            bw = max(1, int(round(x1 - x0)))
-            bh = max(1, int(round(y1 - y0)))
-            photo = _monitor_photo(m, bw, bh, active, hover)
-            c.create_image(round(x0), round(y0), image=photo,
-                           anchor="nw", tags=("mon", m["key"]))
-            _mini_hit_boxes.append((m, x0, y0, x1, y1))
-    except Exception:
-        pass
-
+    _popup_impl.draw_mini_map(_popup_app, canvas, width, height)
 def _all_link_photo(w, h, active, hover):
     s = _ui_scale()
     n = len(MONITORS)
@@ -2677,21 +2654,8 @@ def set_dim(val):
     update_popup_labels_and_sliders()
 
 def _popup_key(event):
-    if event.keysym == "Escape":
-        close_popup()
-        return "break"
-    if event.keysym.lower() == "q" and (event.state & 0x4) and (event.state & 0x1):
-        quit_app(None, None)
-        return "break"
-    if event.keysym == "0":
-        _set_target("all")
-        return "break"
-    if event.keysym.isdigit():
-        idx = int(event.keysym) - 1
-        if 0 <= idx < len(MONITORS):
-            _set_target(MONITORS[idx]["key"])
-            return "break"
-    return None
+    return _popup_impl.popup_key(_popup_app, event)
+
 
 def show_popup(icon=None, item=None):
     ui_call(_show_popup_ui)

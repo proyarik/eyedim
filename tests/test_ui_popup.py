@@ -12,6 +12,7 @@ from eyedim_ui.popup import (  # noqa: E402
     _popup_autoclose_check,
     _popup_watch_check,
     close_popup,
+    popup_key,
 )
 
 
@@ -192,6 +193,42 @@ class TestPopupWatchers(unittest.TestCase):
         app._user32.down = True
         _mouse_watch_check(app)
         self.assertEqual(app.root_window.jobs[-1][0], 70)
+
+
+class TestPopupKey(unittest.TestCase):
+    class Event:
+        def __init__(self, keysym, state=0):
+            self.keysym = keysym
+            self.state = state
+
+    def _app(self):
+        app = FakeApp()
+        app.MONITORS = [{"key": "a"}, {"key": "b"}]
+        app.targets = []
+        app.quiet = []
+        app._set_target = lambda target: app.targets.append(target)
+        app.quit_app = lambda *a: app.quiet.append(a)
+        return app
+
+    def test_escape_closes(self):
+        app = self._app()
+        self.assertEqual(popup_key(app, self.Event("Escape")), "break")
+        self.assertIn("close_popup", app.calls)
+
+    def test_ctrl_alt_q_quits(self):
+        app = self._app()
+        self.assertEqual(popup_key(app, self.Event("q", 0x5)), "break")
+        self.assertEqual(app.quiet, [(None, None)])
+
+    def test_zero_selects_all(self):
+        app = self._app()
+        self.assertEqual(popup_key(app, self.Event("0")), "break")
+        self.assertEqual(app.targets, ["all"])
+
+    def test_digit_selects_monitor(self):
+        app = self._app()
+        self.assertEqual(popup_key(app, self.Event("2")), "break")
+        self.assertEqual(app.targets, ["b"])
 
 
 if __name__ == "__main__":

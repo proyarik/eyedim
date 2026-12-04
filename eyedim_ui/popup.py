@@ -454,3 +454,46 @@ def _start_mouse_watch(app):
     app._mouse_was_down = app._mouse_watch_armed
     app._mouse_watch_job = app.root_window.after(80, app._mouse_watch_check)
 
+
+
+def draw_mini_map(app, canvas=None, width=None, height=None):
+    c = canvas if canvas is not None else app.mini_map_canvas_ref
+    if c is None:
+        return
+    try:
+        cw = width or c.winfo_width()
+        ch = height or c.winfo_height()
+        if cw <= 1 or ch <= 1:
+            s = app._ui_scale()
+            cw, ch = int(app.MINI_W * s), int(app.MINI_H * s)
+        c.delete("all")
+        app._mini_hit_boxes = []
+        for m, x0, y0, x1, y1 in app._mini_map_boxes(cw, ch):
+            active = (app.state.target == "all" or app.state.target == m["key"])
+            hover = (app._mini_hover_key == m["key"]) and not active
+            bw = max(1, int(round(x1 - x0)))
+            bh = max(1, int(round(y1 - y0)))
+            photo = app._monitor_photo(m, bw, bh, active, hover)
+            c.create_image(round(x0), round(y0), image=photo,
+                           anchor="nw", tags=("mon", m["key"]))
+            app._mini_hit_boxes.append((m, x0, y0, x1, y1))
+    except Exception:
+        pass
+
+
+def popup_key(app, event):
+    if event.keysym == "Escape":
+        app.close_popup()
+        return "break"
+    if event.keysym.lower() == "q" and (event.state & 0x4) and (event.state & 0x1):
+        app.quit_app(None, None)
+        return "break"
+    if event.keysym == "0":
+        app._set_target("all")
+        return "break"
+    if event.keysym.isdigit():
+        idx = int(event.keysym) - 1
+        if 0 <= idx < len(app.MONITORS):
+            app._set_target(app.MONITORS[idx]["key"])
+            return "break"
+    return None
