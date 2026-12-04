@@ -146,6 +146,7 @@ from eyedim_ui.about import (
 )
 from eyedim_ui.fonts import ui_font as _ui_font
 from eyedim_ui.images import PhotoCache
+from eyedim_ui.scale import ui_scale
 from eyedim_ui.labels import (
     target_name as _target_name_impl,
     target_subtitle as _target_subtitle_impl,
@@ -850,10 +851,7 @@ def _attach_tooltip(widget, text):
     widget.bind("<ButtonPress>", _hide_tooltip, add="+")
 
 def _ui_scale():
-    try:
-        return max(1.0, root_window.winfo_fpixels("1i") / 96.0)
-    except Exception:
-        return 1.0
+    return ui_scale(root_window)
 
 _photo_cache = PhotoCache(lambda: accent_color)
 
