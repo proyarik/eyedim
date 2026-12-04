@@ -3,10 +3,10 @@
 ## Кратко
 
 Завершены этапы **0–2f** (модель состояния, refresh, offline-мониторы) и
-**большая часть этапа 3** (сервисы/железо); этап 4 (UI/tray/entry point)
-выполнен частично: вынесены About, tray-меню, слайдер, цвета/изображения,
-layout/scale/fonts. Полный UI-split (popup, color picker, panel test,
-`eyedim_app.main()`) и остаток stage 5 остаются.
+**сервисы 3a–3p**; этап 4 выполнен частично: entry point split, About,
+tray-меню, panel test, слайдер, цвета/изображения, layout/scale/fonts,
+color-picker helpers. Полный UI-split (popup и color picker как окна) и
+остаток stage 5 остаются.
 
 Состояние на чекпоинте: **284/284 unittest OK**, `py_compile` всех модулей,
 PyInstaller `--onedir` собирается, exe стартует и показывает трей; после
@@ -30,8 +30,8 @@ PyInstaller `--onedir` собирается, exe стартует и показ�
 | `eyedim_app.py` | composition root, `main()`, watcher/quit |
 | `eyedim_ui/` | colors, layout, slider, labels, fonts, about geometry/dialog, images, scale, widgets |
 
-`eyedim.pyw` остаётся крупным app-модулем с popup/color picker/panel test,
-запуском Tk/трея и глобальными Tk-виджетами.
+`eyedim_app.py` остаётся composition root с popup/color picker UI,
+display watcher и запуском Tk/трея.
 
 ## Ключевые гарантии
 
@@ -62,7 +62,7 @@ PyInstaller `--onedir` собирается, exe стартует и показ�
   процессов Eyedim нет, рабочее дерево чистое кроме untracked `test/`.
 - `python -m unittest discover -s tests -p "test_*.py"` → 274 OK.
 - `python -m py_compile` всех `eyedim_*.py` + `eyedim_ui/*.py` → OK.
-- PyInstaller `--onedir` + exe smoke 2026-12-04 09:19.
+- PyInstaller `--onedir` + exe smoke 2026-12-04 09:25.
 - Документация: `docs/architecture/monitor-state-refactor.md`,
   `docs/architecture/REFACTOR-STATUS.md`.
 - Git: рабочее дерево чистое, кроме untracked `test/`; push не делался.
