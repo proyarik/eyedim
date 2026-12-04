@@ -10,8 +10,8 @@
 `eyedim.pyw`. Добавлены `tests/fakes.py`, `tests/test_monitors.py`,
 `tests/test_refresh.py`, `tests/test_state.py`, `tests/test_settings.py`,
 `tests/test_gamma.py`, `tests/test_brightness.py`, `tests/test_winapi.py`,
-`tests/test_dimming.py`, `tests/test_ui_colors.py`; всего 186 тестов.
-Этап 4 и остаток 3/5 — план.
+`tests/test_dimming.py`, `tests/test_ui_colors.py`,
+`tests/test_ui_layout.py`; всего 192 теста. Этап 4 и остаток 3/5 — план.
 Основание: замечания 3.1–3.2 из `test/Eyedim_замечания_chatgpt_2.txt` и текущая практика
 поддержки `eyedim.pyw` (5 200 строк, один файл; на момент начала было 27 unit-тестов
 только для чистых функций).
@@ -632,7 +632,7 @@ Definition of done для каждого этапа:
    python -m py_compile eyedim.pyw eyedim_core.py eyedim_monitors.py eyedim_refresh.py
    python -m unittest discover -s tests -p "test_*.py" -v
    ```
-   Всего на момент этапа 1 — 86 тестов (с этапами 2a-ii/2e/2f/3/4a — 186).
+   Всего на момент этапа 1 — 86 тестов (с этапами 2a-ii/2e/2f/3/4a–4b — 192).
 6. Live-проба: копия приложения с таймером `refresh_monitors()` на двух мониторах —
    refresh завершился без исключений, `original_brightness` перечитан (16/16),
    приложение корректно вышло.
@@ -689,6 +689,7 @@ click-through и root-hwnd инжектируются. 3f (частично): `r
 `monitor_values` — `MonitorValuesMap`, read-only live-вьюха над state
 (алиасы-словари больше не пересобираются). 4a: `eyedim_ui/colors.py` содержит
 hex/rgb/hsv-конверсии и spectrum-изображения без Tk; app использует их.
+4b: `eyedim_ui/layout.py` — позиция монитора, mini-map boxes и hit-testing.
 
 Проверка: 20 000 случайных конфигов/мониторов/current brightness (включая
 невалидные компоненты `values`) — проекция `AppState` совпала со старой
@@ -697,5 +698,5 @@ hex/rgb/hsv-конверсии и spectrum-изображения без Tk; app
 приложении такие записи недостижимы. `tests/test_state.py` — 40 тестов,
 `tests/test_refresh.py` — 27, `tests/test_settings.py` — 10,
 `tests/test_gamma.py` — 6, `tests/test_brightness.py` — 7, `tests/test_winapi.py` — 5, `tests/test_dimming.py` — 6,
-`tests/test_brightness.py` — 20, `tests/test_ui_colors.py` — 8.
-Всего 186 тестов.
+`tests/test_brightness.py` — 20, `tests/test_ui_colors.py` — 8,
+`tests/test_ui_layout.py` — 6. Всего 192 теста.

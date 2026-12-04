@@ -138,6 +138,11 @@ from eyedim_ui.colors import (
     rgb_to_hex as _rgb_to_hex,
     rgb_to_hsv as _rgb_to_hsv,
 )
+from eyedim_ui.layout import (
+    box_key_at,
+    mini_map_boxes,
+    monitor_position_text,
+)
 
 # --- SYSTEM CONSTANTS ---
 DWMWA_WINDOW_CORNER_PREFERENCE = 33
@@ -3194,16 +3199,7 @@ _monitor_outline_wins = []
 _monitor_outline_key = None
 
 def _monitor_position_text(m):
-    rects = [x["rect"] for x in MONITORS]
-    minx = min(r[0] for r in rects)
-    maxx = max(r[2] for r in rects)
-    miny = min(r[1] for r in rects)
-    maxy = max(r[3] for r in rects)
-    cx = (m["rect"][0] + m["rect"][2]) / 2.0
-    cy = (m["rect"][1] + m["rect"][3]) / 2.0
-    if (maxx - minx) > (maxy - miny):
-        return t("pos_left") if cx < (minx + maxx) / 2.0 else t("pos_right")
-    return t("pos_top") if cy < (miny + maxy) / 2.0 else t("pos_bottom")
+    return monitor_position_text(m, MONITORS, t)
 
 def _target_name():
     if state.target == "all":
@@ -3219,42 +3215,7 @@ def _target_subtitle():
     return f"{name} · {_monitor_position_text(m)}"
 
 def _mini_map_boxes(cw, ch):
-    if not MONITORS:
-        return []
-    if len(MONITORS) > 2:
-        pad = 2.0
-        gap = 4.0
-        cols = 2
-        rows = (len(MONITORS) + 1) // 2
-        cell_w = max(1.0, (cw - 2 * pad - (cols - 1) * gap) / cols)
-        cell_h = max(1.0, (ch - 2 * pad - (rows - 1) * gap) / rows)
-        out = []
-        for i, m in enumerate(MONITORS):
-            row = i // cols
-            col = i % cols
-            if len(MONITORS) % 2 == 1 and i == len(MONITORS) - 1:
-                x = (cw - cell_w) / 2.0
-            else:
-                x = pad + col * (cell_w + gap)
-            y = pad + row * (cell_h + gap)
-            out.append((m, x, y, x + cell_w, y + cell_h))
-        return out
-    minx = min(m["rect"][0] for m in MONITORS)
-    miny = min(m["rect"][1] for m in MONITORS)
-    maxx = max(m["rect"][2] for m in MONITORS)
-    maxy = max(m["rect"][3] for m in MONITORS)
-    spanx = max(1, maxx - minx)
-    spany = max(1, maxy - miny)
-    pad = 2.0
-    scale = min((cw - 2 * pad) / spanx, (ch - 2 * pad) / spany)
-    offx = (cw - spanx * scale) / 2.0
-    offy = (ch - spany * scale) / 2.0
-    out = []
-    for m in MONITORS:
-        l, t, r, b = m["rect"]
-        out.append((m, offx + (l - minx) * scale, offy + (t - miny) * scale,
-                    offx + (r - minx) * scale, offy + (b - miny) * scale))
-    return out
+    return mini_map_boxes(MONITORS, cw, ch)
 
 def _canvas_round_rect(c, x0, y0, x1, y1, r, fill, outline="", width=1, tags=()):
     r = max(0.5, min(r, (x1 - x0) / 2.0, (y1 - y0) / 2.0))
@@ -3491,10 +3452,7 @@ def _show_monitor_outline(m):
             pass
 
 def _map_key_under(event):
-    for m, x0, y0, x1, y1 in _mini_hit_boxes:
-        if x0 <= event.x <= x1 and y0 <= event.y <= y1:
-            return m["key"]
-    return None
+    return box_key_at(_mini_hit_boxes, event.x, event.y)
 
 def _on_map_motion(event):
     global _mini_hover_key
