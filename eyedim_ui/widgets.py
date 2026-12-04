@@ -13,6 +13,16 @@ from eyedim_ui.slider import (
 )
 
 
+def round_rect(canvas, x0, y0, x1, y1, r, fill, outline="",
+               width=1, tags=()):
+    r = max(0.5, min(r, (x1 - x0) / 2.0, (y1 - y0) / 2.0))
+    pts = [x0 + r, y0, x1 - r, y0, x1, y0, x1, y0 + r, x1, y1 - r, x1, y1,
+           x1 - r, y1, x0 + r, y1, x0, y1, x0, y1 - r, x0, y0 + r, x0, y0]
+    return canvas.create_polygon(
+        pts, smooth=True, fill=fill, outline=outline,
+        width=width, tags=tags)
+
+
 class ThinSlider(tk.Canvas):
     def __init__(self, parent, from_=0, to=100, command=None, initial=0, *,
                  scale=1.0, accent="#d98a12", track="#d9d9d9",

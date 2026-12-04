@@ -156,7 +156,7 @@ from eyedim_ui.layout import (
     monitor_position_text,
     popup_position,
 )
-from eyedim_ui.widgets import ThinSlider
+from eyedim_ui.widgets import ThinSlider, round_rect
 
 # --- SYSTEM CONSTANTS ---
 DWMWA_WINDOW_CORNER_PREFERENCE = 33
@@ -3106,11 +3106,7 @@ def _mini_map_boxes(cw, ch):
     return mini_map_boxes(MONITORS, cw, ch)
 
 def _canvas_round_rect(c, x0, y0, x1, y1, r, fill, outline="", width=1, tags=()):
-    r = max(0.5, min(r, (x1 - x0) / 2.0, (y1 - y0) / 2.0))
-    pts = [x0 + r, y0, x1 - r, y0, x1, y0, x1, y0 + r, x1, y1 - r, x1, y1,
-           x1 - r, y1, x0 + r, y1, x0, y1, x0, y1 - r, x0, y0 + r, x0, y0]
-    return c.create_polygon(pts, smooth=True, fill=fill, outline=outline,
-                            width=width, tags=tags)
+    return round_rect(c, x0, y0, x1, y1, r, fill, outline, width, tags)
 
 def _monitor_photo(m, bw, bh, active, hover):
     s = _ui_scale()
