@@ -118,3 +118,14 @@ def popup_position(pw: int, ph: int, icon, work_area, scale: float = 1.0):
         return int(x), int(y)
     return (int(max(wl + 6, wr - pw - int(10 * scale))),
             int(max(wt + 6, wb - ph - int(60 * scale))))
+
+
+def order_panel_rects(rects, cursor):
+    """Put the monitor under the cursor first, preserving the rest."""
+    ordered = []
+    for rect in rects:
+        left, top, right, bottom = rect
+        under = (cursor is not None
+                 and left <= cursor[0] < right and top <= cursor[1] < bottom)
+        ordered.insert(0, rect) if under else ordered.append(rect)
+    return ordered

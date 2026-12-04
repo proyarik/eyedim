@@ -10,6 +10,7 @@ from eyedim_ui.layout import (  # noqa: E402
     box_key_at,
     mini_map_boxes,
     monitor_position_text,
+    order_panel_rects,
     popup_position,
 )
 
@@ -115,6 +116,22 @@ class TestPopupPosition(unittest.TestCase):
                               self.area, 1.0)
         self.assertGreaterEqual(x, 6)
         self.assertGreaterEqual(y, 6)
+
+
+class TestPanelRects(unittest.TestCase):
+    RECTS = [(0, 0, 100, 100), (100, 0, 200, 100), (200, 0, 300, 100)]
+
+    def test_cursor_monitor_first(self):
+        self.assertEqual(
+            order_panel_rects(self.RECTS, (150, 50)),
+            [self.RECTS[1], self.RECTS[0], self.RECTS[2]])
+
+    def test_no_cursor_keeps_order(self):
+        self.assertEqual(order_panel_rects(self.RECTS, None), self.RECTS)
+
+    def test_cursor_outside_keeps_order(self):
+        self.assertEqual(order_panel_rects(self.RECTS, (999, 999)),
+                         self.RECTS)
 
 
 if __name__ == "__main__":

@@ -181,6 +181,7 @@ from eyedim_ui.layout import (
     box_key_at,
     mini_map_boxes,
     monitor_position_text,
+    order_panel_rects,
     popup_position,
 )
 from eyedim_ui.widgets import (
@@ -3713,11 +3714,10 @@ def _monitor_rects():
     for _h, _dc, rect in raw_monitors:
         try:
             l, t_, r, b = rect
-            under = (cursor is not None
-                     and l <= cursor[0] < r and t_ <= cursor[1] < b)
-            rects.insert(0, rect) if under else rects.append(rect)
+            rects.append(rect)
         except Exception as exc:
             failures.append(exc)
+    rects = order_panel_rects(rects, cursor)
     if failures:
         _tray_debug(
             f"panel test: skipped {len(failures)} display(s): {failures[0]!r}")
