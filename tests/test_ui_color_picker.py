@@ -7,8 +7,13 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from eyedim_ui.color_picker import (  # noqa: E402
+    apply_hsv_from_hex,
     initial_color_state,
     picker_layout,
+    state_hex,
+    update_from_lum,
+    update_from_spectrum,
+    update_lum_wheel,
 )
 
 
@@ -51,6 +56,59 @@ class TestPickerLayout(unittest.TestCase):
         self.assertEqual(picker_layout(2.0), {
             "spec_w": 528, "spec_h": 272, "lum_w": 36,
             "swatch_sz": 152, "ctrl_h": 60})
+
+
+class TestPickerStateMath(unittest.TestCase):
+    def test_state_hex(self):
+        state = {"hue": 0, "sat": 1.0, "val": 1.0, "lum": 1.0}
+        self.assertEqual(state_hex(state), "#ff0000")
+        state["lum"] = 0.5
+        self.assertEqual(state_hex(state), "#800000")
+
+    def test_apply_hsv_from_hex_red(self):
+        state = initial_color_state("#000000")
+        apply_hsv_from_hex(state, "#ff0000")
+        self.assertAlmostEqual(state["hue"], 0.0)
+        self.assertAlmostEqual(state["sat"], 1.0)
+        self.assertAlmostEqual(state["val"], 1.0)
+        self.assertAlmostEqual(state["lum"], 1.0)
+
+    def test_apply_hsv_low_value_uses_lum(self):
+        state = initial_color_state("#000000")
+        apply_hsv_from_hex(state, "#101010")
+        self.assertAlmostEqual(state["val"], 0.22)
+        self.assertGreater(state["lum"], 0.12)
+
+    def test_spectrum_corners_and_clamp(self):
+        state = initial_color_state("#000000")
+        update_from_spectrum(state, 0, 0, 100, 50)
+        self.assertAlmostEqual(state["hue"], 0.0)
+        self.assertAlmostEqual(state["sat"], 1.0)
+        self.assertAlmostEqual(state["val"], 1.0)
+        update_from_spectrum(state, 999, 999, 100, 50)
+        self.assertGreater(state["hue"], 350)
+        self.assertAlmostEqual(state["sat"], 0.08)
+        self.assertAlmostEqual(state["val"], 0.45)
+
+    def test_lum_top_bottom(self):
+        state = initial_color_state("#000000")
+        update_from_lum(state, 0, 50)
+        self.assertAlmostEqual(state["lum"], 1.0)
+        update_from_lum(state, 49, 50)
+        self.assertAlmostEqual(state["lum"], 0.12)
+
+    def test_lum_wheel(self):
+        state = initial_color_state("#000000")
+        state["lum"] = 0.5
+        update_lum_wheel(state, 120, 0)
+        self.assertAlmostEqual(state["lum"], 0.515)
+        update_lum_wheel(state, 0, 4)
+        self.assertAlmostEqual(state["lum"], 0.53)
+        update_lum_wheel(state, 0, 5)
+        self.assertAlmostEqual(state["lum"], 0.515)
+        state["lum"] = 1.0
+        update_lum_wheel(state, 120, 0)
+        self.assertEqual(state["lum"], 1.0)
 
 
 if __name__ == "__main__":

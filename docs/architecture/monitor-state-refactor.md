@@ -14,8 +14,8 @@
 `tests/test_dimming.py`, `tests/test_ui_colors.py`,
 `tests/test_ui_labels.py`, `tests/test_ui_fonts.py`,
 `tests/test_ui_images.py`, `tests/test_app_entry.py`,
-`tests/test_ui_panel_patterns.py`, `tests/test_ui_panel_test.py`;
-всего 278 тестов. Этап 4 (popup/color picker/panel test) и остаток 3/5 — план.
+`tests/test_ui_panel_test.py`, `tests/test_ui_color_picker.py`;
+всего 284 теста. Этап 4 (popup/color picker/panel test) и остаток 3/5 — план.
 Основание: замечания 3.1–3.2 из `test/Eyedim_замечания_chatgpt_2.txt` и текущая практика
 поддержки `eyedim.pyw` (5 200 строк, один файл; на момент начала было 27 unit-тестов
 только для чистых функций).
@@ -636,7 +636,7 @@ Definition of done для каждого этапа:
    python -m py_compile eyedim.pyw eyedim_core.py eyedim_monitors.py eyedim_refresh.py
    python -m unittest discover -s tests -p "test_*.py" -v
    ```
-   Всего на момент этапа 1 — 86 тестов (с этапами 2a-ii/2e/2f/3/4a–4r — 278).
+   Всего на момент этапа 1 — 86 тестов (с этапами 2a-ii/2e/2f/3/4a–4s — 284).
 6. Live-проба: копия приложения с таймером `refresh_monitors()` на двух мониторах —
    refresh завершился без исключений, `original_brightness` перечитан (16/16),
    приложение корректно вышло.
@@ -712,6 +712,7 @@ hex/rgb/hsv-конверсии и spectrum-изображения без Tk; app
 4p: `eyedim_ui/color_picker.py` — initial HSV state and layout helpers.
 4q: `eyedim_ui/panel_patterns.py` — panel-test solids/grid/card renderers.
 4r: `eyedim_ui/panel_test.PanelTestController` — panel window lifecycle.
+4s: `color_picker` state math (`state_hex`, hsv/spectrum/lum apply).
 
 Проверка: 20 000 случайных конфигов/мониторов/current brightness (включая
 невалидные компоненты `values`) — проекция `AppState` совпала со старой
@@ -723,5 +724,5 @@ hex/rgb/hsv-конверсии и spectrum-изображения без Tk; app
 `tests/test_brightness.py` — 20, `tests/test_ui_colors.py` — 8,
 `tests/test_ui_layout.py` — 7, `tests/test_ui_slider.py` — 8, `tests/test_ui_labels.py` — 6,
 `tests/test_ui_layout.py` — 13, `tests/test_ui_fonts.py` — 4,
-`tests/test_ui_about.py` — 7, `tests/test_ui_images.py` — 5, `tests/test_ui_widgets.py` — 3, `tests/test_tray.py` — 3, `tests/test_ui_images.py` — 8, `tests/test_winapi.py` — 13, `tests/test_app_entry.py` — 2, `tests/test_ui_color_picker.py` — 5, `tests/test_ui_panel_patterns.py` — 5, `tests/test_ui_panel_test.py` — 4.
-Всего 278 тестов.
+`tests/test_ui_about.py` — 7, `tests/test_ui_images.py` — 5, `tests/test_ui_widgets.py` — 3, `tests/test_tray.py` — 3, `tests/test_ui_images.py` — 8, `tests/test_winapi.py` — 13, `tests/test_app_entry.py` — 2, `tests/test_ui_color_picker.py` — 5, `tests/test_ui_panel_patterns.py` — 5, `tests/test_ui_color_picker.py` — 11, `tests/test_ui_panel_test.py` — 4.
+Всего 284 теста.

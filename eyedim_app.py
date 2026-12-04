@@ -154,7 +154,15 @@ from eyedim_ui.about import (
     initial_about_position,
 )
 from eyedim_ui.about_dialog import AboutDialog
-from eyedim_ui.color_picker import initial_color_state, picker_layout
+from eyedim_ui.color_picker import (
+    apply_hsv_from_hex,
+    initial_color_state,
+    picker_layout,
+    state_hex,
+    update_from_lum,
+    update_from_spectrum,
+    update_lum_wheel,
+)
 from eyedim_ui.fonts import ui_font as _ui_font
 from eyedim_ui.images import PhotoCache, tinted_icon
 from eyedim_ui.panel_patterns import (
@@ -2424,8 +2432,7 @@ def _show_color_picker_ui():
     imgs = {"spec": None, "spec_key": None, "lum": None, "lum_key": None}
 
     def current_hex():
-        r, g, b = _hsv_to_rgb(state["hue"], state["sat"], state["val"] * state["lum"])
-        return _rgb_to_hex(r, g, b)
+        return state_hex(state)
 
     def render_spectrum():
         lum_q = int(round(state["lum"] * 100))
@@ -2462,46 +2469,26 @@ def _show_color_picker_ui():
         lum_canvas.create_rectangle(0, ly - 2, lum_w - 1, ly + 2,
                                     outline="#18181b", fill="#ffffff", width=1)
 
-    def apply_hsv_from_hex(norm_hex):
-        r, g, b = _hex_to_rgb(norm_hex)
-        h, sat_v, v_v = _rgb_to_hsv(r, g, b)
-        if sat_v > 0.02 and v_v > 0.02:
-            state["hue"] = h
-        state["sat"] = max(0.08, min(1.0, sat_v))
-        if v_v >= 0.22:
-            state["val"] = min(1.0, v_v)
-            state["lum"] = 1.0
-        else:
-            state["val"] = 0.22
-            state["lum"] = max(0.12, v_v / 0.22)
+    def apply_hsv_from_hex_local(norm_hex):
+        apply_hsv_from_hex(state, norm_hex)
         render_lum()
         render_spectrum()
 
     def on_spec_event(event):
-        x = max(0.0, min(float(spec_w - 1), float(event.x)))
-        y = max(0.0, min(float(spec_h - 1), float(event.y)))
-        state["hue"] = (x / max(1, spec_w - 1)) * 359.0
-        ty = y / max(1, spec_h - 1)
-        state["sat"] = max(0.08, min(1.0, 1.0 - 0.92 * (ty ** 1.25)))
-        state["val"] = max(0.22, min(1.0, 1.0 - 0.55 * (ty ** 1.15)))
+        update_from_spectrum(state, event.x, event.y, spec_w, spec_h)
         render_spectrum()
         render_lum()
         update_live_preview(current_hex())
 
     def on_lum_event(event):
-        y = max(0.0, min(float(spec_h - 1), float(event.y)))
-        state["lum"] = max(0.12, min(1.0, 1.0 - 0.88 * (y / max(1, spec_h - 1))))
+        update_from_lum(state, event.y, spec_h)
         render_lum()
         render_spectrum()
         update_live_preview(current_hex())
 
     def on_lum_wheel(event):
-        raw_delta = getattr(event, "delta", 0)
-        if raw_delta:
-            notches = raw_delta / 120.0
-        else:
-            notches = 1.0 if getattr(event, "num", 0) == 4 else -1.0
-        state["lum"] = max(0.12, min(1.0, state["lum"] + notches * 0.015))
+        update_lum_wheel(
+            state, getattr(event, "delta", 0), getattr(event, "num", 0))
         render_lum()
         render_spectrum()
         update_live_preview(current_hex())
@@ -2532,7 +2519,7 @@ def _show_color_picker_ui():
 
     def select_history_color(col):
         norm = _normalize_hex_color(col, DEFAULT_ACCENT)
-        apply_hsv_from_hex(norm)
+        apply_hsv_from_hex_local(norm)
         update_live_preview(norm)
 
     for col in color_history[:COLOR_HISTORY_MAX]:
@@ -2566,7 +2553,7 @@ def _show_color_picker_ui():
         extracted = _extract_hex_code(raw_text)
         if not extracted:
             return False
-        apply_hsv_from_hex(extracted)
+        apply_hsv_from_hex_local(extracted)
         if apply_preview:
             update_live_preview(extracted, sync_entry=False)
         else:
@@ -2746,7 +2733,7 @@ def _show_color_picker_ui():
                 except Exception:
                     pass
             if restore_on_cancel:
-                apply_hsv_from_hex(state["sample_prev_hex"])
+                apply_hsv_from_hex_local(state["sample_prev_hex"])
                 update_live_preview(state["sample_prev_hex"])
             draw_eye_btn(False)
 
@@ -2772,7 +2759,7 @@ def _show_color_picker_ui():
             if rgb is not None:
                 sampled_hex = _rgb_to_hex(*rgb)
                 if sampled_hex != state["hex"]:
-                    apply_hsv_from_hex(sampled_hex)
+                    apply_hsv_from_hex_local(sampled_hex)
                     update_live_preview(sampled_hex)
             if l_pressed:
                 stop_eyedropper(restore_on_cancel=False)

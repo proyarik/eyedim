@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
-from eyedim_ui.colors import hex_to_rgb, rgb_to_hsv
+from eyedim_ui.colors import (
+    hex_to_rgb,
+    hsv_to_rgb,
+    rgb_to_hex,
+    rgb_to_hsv,
+)
 
 
 def initial_color_state(accent: str) -> dict:
@@ -29,3 +34,48 @@ def picker_layout(scale: float) -> dict:
         "swatch_sz": int(76 * scale),
         "ctrl_h": int(30 * scale),
     }
+
+
+def state_hex(state: dict) -> str:
+    r, g, b = hsv_to_rgb(
+        state["hue"], state["sat"], state["val"] * state["lum"])
+    return rgb_to_hex(r, g, b)
+
+
+def apply_hsv_from_hex(state: dict, norm_hex: str) -> None:
+    r, g, b = hex_to_rgb(norm_hex)
+    h, sat_v, v_v = rgb_to_hsv(r, g, b)
+    if sat_v > 0.02 and v_v > 0.02:
+        state["hue"] = h
+    state["sat"] = max(0.08, min(1.0, sat_v))
+    if v_v >= 0.22:
+        state["val"] = min(1.0, v_v)
+        state["lum"] = 1.0
+    else:
+        state["val"] = 0.22
+        state["lum"] = max(0.12, v_v / 0.22)
+
+
+def update_from_spectrum(state: dict, x: float, y: float,
+                         spec_w: int, spec_h: int) -> None:
+    x = max(0.0, min(float(spec_w - 1), float(x)))
+    y = max(0.0, min(float(spec_h - 1), float(y)))
+    state["hue"] = (x / max(1, spec_w - 1)) * 359.0
+    ty = y / max(1, spec_h - 1)
+    state["sat"] = max(0.08, min(1.0, 1.0 - 0.92 * (ty ** 1.25)))
+    state["val"] = max(0.22, min(1.0, 1.0 - 0.55 * (ty ** 1.15)))
+
+
+def update_from_lum(state: dict, y: float, spec_h: int) -> None:
+    y = max(0.0, min(float(spec_h - 1), float(y)))
+    state["lum"] = max(
+        0.12, min(1.0, 1.0 - 0.88 * (y / max(1, spec_h - 1))))
+
+
+def update_lum_wheel(state: dict, raw_delta: float, num: int,
+                     step: float = 0.015) -> None:
+    if raw_delta:
+        notches = raw_delta / 120.0
+    else:
+        notches = 1.0 if num == 4 else -1.0
+    state["lum"] = max(0.12, min(1.0, state["lum"] + notches * step))
