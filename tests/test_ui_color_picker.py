@@ -10,6 +10,7 @@ from eyedim_ui.color_picker import (  # noqa: E402
     apply_hsv_from_hex,
     initial_color_state,
     picker_layout,
+    picker_position,
     state_hex,
     update_from_lum,
     update_from_spectrum,
@@ -109,6 +110,29 @@ class TestPickerStateMath(unittest.TestCase):
         state["lum"] = 1.0
         update_lum_wheel(state, 120, 0)
         self.assertEqual(state["lum"], 1.0)
+
+
+class TestPickerPosition(unittest.TestCase):
+    area = (0, 0, 1000, 800)
+
+    def test_centered_without_popup(self):
+        self.assertEqual(picker_position(300, 400, None, self.area),
+                         (350, 200))
+
+    def test_above_popup(self):
+        popup = (800, 500, 150, 200)
+        self.assertEqual(picker_position(300, 400, popup, self.area),
+                         (650, 92))
+
+    def test_left_of_popup(self):
+        popup = (100, 100, 150, 200)
+        self.assertEqual(picker_position(300, 400, popup, self.area),
+                         (10, 308))
+
+    def test_below_when_no_space(self):
+        popup = (400, 400, 150, 200)
+        self.assertEqual(picker_position(300, 400, popup, self.area),
+                         (92, 390))
 
 
 if __name__ == "__main__":

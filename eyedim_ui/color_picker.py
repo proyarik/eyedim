@@ -79,3 +79,22 @@ def update_lum_wheel(state: dict, raw_delta: float, num: int,
     else:
         notches = 1.0 if num == 4 else -1.0
     state["lum"] = max(0.12, min(1.0, state["lum"] + notches * step))
+
+
+def picker_position(pw: int, ph: int, popup_rect, work_area):
+    """Place the picker near the popup or centered in the work area."""
+    wl, wt, wr, wb = work_area
+    if popup_rect is not None:
+        px, py, pw_popup, ph_popup = popup_rect
+        x_pos = max(wl + 10, min(wr - pw - 10, px + pw_popup - pw))
+        if py - ph - 8 >= wt:
+            y_pos = py - ph - 8
+        elif px - pw - 8 >= wl:
+            x_pos = px - pw - 8
+            y_pos = max(wt + 10, min(wb - ph - 10, py))
+        else:
+            y_pos = min(wb - ph - 10, py + ph_popup + 8)
+    else:
+        x_pos = max(wl + 10, (wr - pw) // 2)
+        y_pos = max(wt + 10, (wb - ph) // 2)
+    return int(x_pos), int(y_pos)

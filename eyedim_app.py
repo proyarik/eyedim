@@ -158,6 +158,7 @@ from eyedim_ui.color_picker import (
     apply_hsv_from_hex,
     initial_color_state,
     picker_layout,
+    picker_position,
     state_hex,
     update_from_lum,
     update_from_spectrum,
@@ -2843,22 +2844,13 @@ def _show_color_picker_ui():
     pw = max(int(310 * scale), win.winfo_reqwidth())
     ph = win.winfo_reqheight()
     wl, wt, wr, wb = _active_monitor_work_area()
+    popup_rect = None
     if popup_window is not None:
-        px = popup_window.winfo_x()
-        py = popup_window.winfo_y()
-        pw_popup = popup_window.winfo_width()
-        ph_popup = popup_window.winfo_height()
-        x_pos = max(wl + 10, min(wr - pw - 10, px + pw_popup - pw))
-        if py - ph - 8 >= wt:
-            y_pos = py - ph - 8
-        elif px - pw - 8 >= wl:
-            x_pos = px - pw - 8
-            y_pos = max(wt + 10, min(wb - ph - 10, py))
-        else:
-            y_pos = min(wb - ph - 10, py + ph_popup + 8)
-    else:
-        x_pos = max(wl + 10, (wr - pw) // 2)
-        y_pos = max(wt + 10, (wb - ph) // 2)
+        popup_rect = (
+            popup_window.winfo_x(), popup_window.winfo_y(),
+            popup_window.winfo_width(), popup_window.winfo_height())
+    x_pos, y_pos = picker_position(
+        pw, ph, popup_rect, (wl, wt, wr, wb))
     win.geometry(f"{pw}x{ph}+{x_pos}+{y_pos}")
 
     win.protocol("WM_DELETE_WINDOW", dismiss_without_apply)
