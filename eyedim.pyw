@@ -94,7 +94,6 @@ import webbrowser
 import io
 import re
 import time
-from collections import OrderedDict
 
 from eyedim_core import (
     gamma_pairs_for_monitors,
@@ -146,6 +145,7 @@ from eyedim_ui.about import (
     initial_about_position,
 )
 from eyedim_ui.fonts import ui_font as _ui_font
+from eyedim_ui.images import PhotoCache
 from eyedim_ui.labels import (
     target_name as _target_name_impl,
     target_subtitle as _target_subtitle_impl,
@@ -855,43 +855,13 @@ def _ui_scale():
     except Exception:
         return 1.0
 
-_ui_photo_cache = OrderedDict()
-_ui_transient_cache = OrderedDict()
-_UI_CACHE_MAX = 512
-_UI_TRANSIENT_MAX = 32
-
-def _is_transient_photo_key(key):
-    if not isinstance(key, tuple) or not key:
-        return False
-    if key[0] in ("mon", "thumb", "link"):
-        return True
-    try:
-        return accent_color in key[1:]
-    except Exception:
-        return False
+_photo_cache = PhotoCache(lambda: accent_color)
 
 def _ui_photo(key, w, h, paint, supersample=4):
-    cache = _ui_transient_cache if _is_transient_photo_key(key) else _ui_photo_cache
-    cached = cache.get(key)
-    if cached is not None:
-        cache.move_to_end(key)
-        return cached
-    w = max(1, int(round(w)))
-    h = max(1, int(round(h)))
-    img = Image.new("RGBA", (w * supersample, h * supersample), (0, 0, 0, 0))
-    paint(ImageDraw.Draw(img), supersample)
-    img = img.resize((w, h), Image.Resampling.BOX)
-    from PIL import ImageTk
-    photo = ImageTk.PhotoImage(img)
-    cache[key] = photo
-    limit = _UI_TRANSIENT_MAX if cache is _ui_transient_cache else _UI_CACHE_MAX
-    if len(cache) > limit:
-        cache.popitem(last=False)
-    return photo
+    return _photo_cache.photo(key, w, h, paint, supersample)
 
 def _ui_clear_photo_cache():
-    _ui_photo_cache.clear()
-    _ui_transient_cache.clear()
+    _photo_cache.clear()
     try:
         clear_spectrum_cache()
         _eyedropper_icon_cache.clear()
