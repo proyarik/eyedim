@@ -53,11 +53,12 @@
 | `ce9d4e1` | 4t: color-picker placement |
 | `a571cbb` | 4u: hex input parsing |
 | `0407caa` | 4v: canvas draw helpers |
+| `af37c07` | 4w: panel monitor ordering |
 
 Проверки на момент чекпоинта:
 
 - `python -m py_compile` всех модулей — OK.
-- `python -m unittest discover -s tests -p "test_*.py"` — **293/293 OK**.
+- `python -m unittest discover -s tests -p "test_*.py"` — **296/296 OK**.
 - `py_compile` всех модулей и `eyedim_ui/*.py` — OK.
 - PyInstaller `--onedir` собран; exe стартует, трей виден (smoke 2026-12-04 03:18).
 - PyInstaller `--onedir` собирается, все `eyedim_*` модули в архиве.
