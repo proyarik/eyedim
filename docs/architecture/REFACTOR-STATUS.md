@@ -41,11 +41,12 @@
 | `4fc13a1` | 4l: tray menu module |
 | `7a9d51f` | 4m: About dialog module |
 | `20c38ec` | 4n: tinted icon rendering |
+| `b57eb2a` | 3o: DXVA2 init to winapi |
 
 Проверки на момент чекпоинта:
 
 - `python -m py_compile` всех модулей — OK.
-- `python -m unittest discover -s tests -p "test_*.py"` — **253/253 OK**.
+- `python -m unittest discover -s tests -p "test_*.py"` — **256/256 OK**.
 - PyInstaller `--onedir` собирается, все `eyedim_*` модули в архиве.
 - Live smoke на двух iiyama: старт, popup/tray, set brightness/night/dim, target, refresh,
   offline-монитор, save; после quit яркость 16/16, гамма нейтральна.
