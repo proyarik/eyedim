@@ -23,6 +23,23 @@ def round_rect(canvas, x0, y0, x1, y1, r, fill, outline="",
         width=width, tags=tags)
 
 
+def draw_round_rect(canvas, w, h, color, scale, photo_factory, radius=6):
+    if w < 2 or h < 2:
+        return
+    radius = int(round(radius * scale()))
+    photo = photo_factory(int(w), int(h), color, radius)
+    canvas.create_image(0, 0, image=photo, anchor="nw")
+
+
+def draw_vector_eyedropper(canvas, x, y, color, scale, feather_factory,
+                           fallback_factory):
+    size = int(round(26 * scale()))
+    photo = feather_factory(size, color=color)
+    if photo is None:
+        photo = fallback_factory(size, color=color)
+    canvas.create_image(x, y, image=photo, anchor="center")
+
+
 class ThinSlider(tk.Canvas):
     def __init__(self, parent, from_=0, to=100, command=None, initial=0, *,
                  scale=1.0, accent="#d98a12", track="#d9d9d9",

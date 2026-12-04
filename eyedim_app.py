@@ -183,7 +183,12 @@ from eyedim_ui.layout import (
     monitor_position_text,
     popup_position,
 )
-from eyedim_ui.widgets import ThinSlider, round_rect
+from eyedim_ui.widgets import (
+    ThinSlider,
+    draw_round_rect as _draw_round_rect_impl,
+    draw_vector_eyedropper as _draw_vector_eyedropper_impl,
+    round_rect,
+)
 
 # --- SYSTEM CONSTANTS ---
 DWMWA_WINDOW_CORNER_PREFERENCE = 33
@@ -2001,11 +2006,8 @@ def _round_rect_photo(w, h, color, radius):
     return _ui_photo(key, w, h, paint)
 
 def draw_round_rect(canvas, w, h, color, radius=6):
-    if w < 2 or h < 2:
-        return
-    radius = int(round(radius * _ui_scale()))
-    photo = _round_rect_photo(int(w), int(h), color, radius)
-    canvas.create_image(0, 0, image=photo, anchor="nw")
+    return _draw_round_rect_impl(
+        canvas, w, h, color, _ui_scale, _round_rect_photo, radius)
 
 _eyedropper_icon_cache = {}
 
@@ -2090,11 +2092,9 @@ def _render_eyedropper_photo(size=24, color="#444444"):
     return photo
 
 def draw_vector_eyedropper(canvas, x, y, color=DEFAULT_ACCENT):
-    size = int(round(26 * _ui_scale()))
-    photo = _feather_photo(size, color=color)
-    if photo is None:
-        photo = _render_eyedropper_photo(size, color=color)
-    canvas.create_image(x, y, image=photo, anchor="center")
+    return _draw_vector_eyedropper_impl(
+        canvas, x, y, color, _ui_scale, _feather_photo,
+        _render_eyedropper_photo)
 
 def _sample_cursor_rgb():
     user32 = _user32
