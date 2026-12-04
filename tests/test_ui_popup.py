@@ -7,7 +7,12 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from eyedim_ui.popup import close_popup  # noqa: E402
+from eyedim_ui.popup import (  # noqa: E402
+    _mouse_watch_check,
+    _popup_autoclose_check,
+    _popup_watch_check,
+    close_popup,
+)
 
 
 class FakeWindow:
@@ -25,10 +30,54 @@ class FakeWindow:
         self.destroyed = True
 
 
+class FakeRoot:
+    def __init__(self):
+        self.jobs = []
+
+    def after(self, ms, callback):
+        self.jobs.append((ms, callback))
+        return len(self.jobs)
+
+    def after_cancel(self, _job):
+        pass
+
+
+class FakePicker:
+    def __init__(self):
+        self.picking = False
+        self.opened_at = time.monotonic()
+
+    def is_open(self):
+        return True
+
+
+class FakeUser32:
+    def __init__(self):
+        self.down = False
+
+    def GetAsyncKeyState(self, _code):
+        return 0x8000 if self.down else 0
+
+    def GetCursorPos(self, _ref):
+        return 1
+
+    def WindowFromPoint(self, _point):
+        return 1
+
+
 class FakeApp:
     def __init__(self):
         self.popup_window = None
         self._last_popup_close_at = 0.0
+        self._popup_opened_at = time.monotonic()
+        self._popup_close_job = None
+        self._popup_watch_job = None
+        self._mouse_watch_job = None
+        self._mouse_watch_armed = True
+        self._mouse_was_down = False
+        self.color_picker_dialog = None
+        self.root_window = FakeRoot()
+        self._user32 = FakeUser32()
         self._mini_hover_key = "x"
         self._popup_refresh_ref = object()
         self._popup_icons_ref = object()
@@ -73,6 +122,21 @@ class FakeApp:
     def _destroy_orphan_popups(self):
         self.calls.append("orphans")
 
+    def _dim_root_hwnd(self, window):
+        return 1
+
+    def close_popup(self):
+        self.calls.append("close_popup")
+
+    def _popup_autoclose_check(self):
+        self.calls.append("autoclose_check")
+
+    def _popup_watch_check(self):
+        self.calls.append("watch_check")
+
+    def _mouse_watch_check(self):
+        self.calls.append("mouse_check")
+
 
 class TestClosePopup(unittest.TestCase):
     def test_closes_and_clears_refs(self):
@@ -99,6 +163,35 @@ class TestClosePopup(unittest.TestCase):
         self.assertIsNone(app.popup_window)
         self.assertIsNone(app._popup_refresh_ref)
         self.assertIn("orphans", app.calls)
+
+
+class TestPopupWatchers(unittest.TestCase):
+    def test_autoclose_waits_for_color_picker(self):
+        app = FakeApp()
+        app.popup_window = FakeWindow()
+        app.color_picker_dialog = FakePicker()
+        _popup_autoclose_check(app)
+        self.assertEqual(app.root_window.jobs, [])
+
+    def test_watch_waits_for_color_picker(self):
+        app = FakeApp()
+        app.popup_window = FakeWindow()
+        app.color_picker_dialog = FakePicker()
+        _popup_watch_check(app)
+        self.assertEqual(app.root_window.jobs[-1][0], 180)
+
+    def test_mouse_without_popup_cleans_orphans(self):
+        app = FakeApp()
+        _mouse_watch_check(app)
+        self.assertIn("orphans", app.calls)
+
+    def test_mouse_with_recent_picker_returns(self):
+        app = FakeApp()
+        app.popup_window = FakeWindow()
+        app.color_picker_dialog = FakePicker()
+        app._user32.down = True
+        _mouse_watch_check(app)
+        self.assertEqual(app.root_window.jobs[-1][0], 70)
 
 
 if __name__ == "__main__":

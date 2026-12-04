@@ -1,4 +1,4 @@
-"""Popup window construction (phase 4)."""
+﻿"""Popup window construction (phase 4)."""
 
 from __future__ import annotations
 
@@ -310,3 +310,147 @@ def close_popup(app):
                 pass
         app.popup_window = None
     app._destroy_orphan_popups()
+
+
+def _cancel_popup_autoclose(app):
+
+    if app._popup_close_job is not None:
+        try:
+            app.root_window.after_cancel(app._popup_close_job)
+        except Exception:
+            pass
+        app._popup_close_job = None
+
+def _popup_autoclose_check(app):
+
+    app._popup_close_job = None
+    if app.popup_window is None:
+        return
+    if (app.color_picker_dialog is not None
+            and (app.color_picker_dialog.picking
+                 or app.color_picker_dialog.is_open())):
+        return
+    if app.time.monotonic() - app._popup_opened_at < 0.5:
+        app._popup_close_job = app.root_window.after(120, app._popup_autoclose_check)
+        return
+    app.close_popup()
+
+def _schedule_popup_autoclose(app):
+
+    app._cancel_popup_autoclose()
+    app._popup_close_job = app.root_window.after(160, app._popup_autoclose_check)
+
+def _cancel_popup_watch(app):
+
+    if app._popup_watch_job is not None:
+        try:
+            app.root_window.after_cancel(app._popup_watch_job)
+        except Exception:
+            pass
+        app._popup_watch_job = None
+
+def _popup_watch_check(app):
+
+    app._popup_watch_job = None
+    if app.popup_window is None:
+        return
+    if app.color_picker_dialog is not None and app.color_picker_dialog.is_open():
+        app._popup_watch_job = app.root_window.after(180, app._popup_watch_check)
+        return
+    if app.time.monotonic() - app._popup_opened_at < 0.5:
+        app._popup_watch_job = app.root_window.after(180, app._popup_watch_check)
+        return
+    try:
+        hwnd = app._dim_root_hwnd(app.popup_window) or app.popup_window.winfo_id()
+        fg = app._user32.GetForegroundWindow()
+        if fg and (fg == hwnd or app._user32.GetAncestor(fg, 2) == hwnd):
+            app._popup_watch_job = app.root_window.after(180, app._popup_watch_check)
+            return
+    except Exception:
+        pass
+    app.close_popup()
+
+def _start_popup_watch(app):
+
+    app._cancel_popup_watch()
+    app._popup_watch_job = app.root_window.after(200, app._popup_watch_check)
+
+def _cancel_mouse_watch(app):
+
+    if app._mouse_watch_job is not None:
+        try:
+            app.root_window.after_cancel(app._mouse_watch_job)
+        except Exception:
+            pass
+        app._mouse_watch_job = None
+
+def _hwnd_inside(app, hwnd, top):
+    if not hwnd or not top:
+        return False
+    try:
+        user32 = app._user32
+        rh = user32.GetAncestor(hwnd, 2) or hwnd
+        rt = user32.GetAncestor(top, 2) or top
+        return rh == rt
+    except Exception:
+        return False
+
+def _mouse_watch_check(app):
+
+    app._mouse_watch_job = None
+    if app.popup_window is None:
+        app._destroy_orphan_popups()
+        return
+    try:
+        import ctypes.wintypes as wt
+        down = bool(app._user32.GetAsyncKeyState(0x01) & 0x8000)
+        if not app._mouse_watch_armed:
+            if not down:
+                app._mouse_watch_armed = True
+            app._mouse_watch_job = app.root_window.after(70, app._mouse_watch_check)
+            return
+        if down and not app._mouse_was_down:
+            pt = wt.POINT()
+            app._user32.GetCursorPos(app.ctypes.byref(pt))
+            hwnd = app._user32.WindowFromPoint(pt)
+            popup_hwnd = app._dim_root_hwnd(app.popup_window) or app.popup_window.winfo_id()
+            if app.color_picker_dialog is not None and app.color_picker_dialog.is_open():
+                # The click that opened the Color window is still inside the
+                # popup; ignore that initiating click (and short follow-ups).
+                if (app.color_picker_dialog is not None
+                        and app.time.monotonic()
+                        - app.color_picker_dialog.opened_at < 0.35):
+                    app._mouse_was_down = down
+                    app._mouse_watch_job = app.root_window.after(70, app._mouse_watch_check)
+                    return
+                color_hwnd = (app._dim_root_hwnd(app.color_picker_dialog.window)
+                              or app.color_picker_dialog.window.winfo_id())
+                if app._hwnd_inside(hwnd, color_hwnd):
+                    app._mouse_was_down = down
+                    app._mouse_watch_job = app.root_window.after(70, app._mouse_watch_check)
+                    return
+                app.close_color_picker()
+                if app._hwnd_inside(hwnd, popup_hwnd):
+                    try:
+                        app.popup_window.focus_force()
+                    except Exception:
+                        pass
+                    app._mouse_was_down = down
+                    app._mouse_watch_job = app.root_window.after(70, app._mouse_watch_check)
+                    return
+            if not app._hwnd_inside(hwnd, popup_hwnd):
+                app.close_popup()
+                return
+        app._mouse_was_down = down
+    except Exception:
+        pass
+    if app.popup_window is not None:
+        app._mouse_watch_job = app.root_window.after(70, app._mouse_watch_check)
+
+def _start_mouse_watch(app):
+
+    app._cancel_mouse_watch()
+    app._mouse_watch_armed = bool(app._user32.GetAsyncKeyState(0x01) & 0x8000)
+    app._mouse_was_down = app._mouse_watch_armed
+    app._mouse_watch_job = app.root_window.after(80, app._mouse_watch_check)
+

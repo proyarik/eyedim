@@ -175,6 +175,7 @@ from eyedim_ui.panel_patterns import (
     panel_test_patterns,
 )
 from eyedim_ui.panel_test import PanelTestController
+from eyedim_ui import popup as _popup_impl
 from eyedim_ui.popup import close_popup as _close_popup_impl
 from eyedim_ui.popup import show_popup_ui
 from eyedim_ui.scale import ui_scale
@@ -2121,146 +2122,44 @@ def close_color_picker():
         color_picker_dialog.close()
 
 def _cancel_popup_autoclose():
-    global _popup_close_job
-    if _popup_close_job is not None:
-        try:
-            root_window.after_cancel(_popup_close_job)
-        except Exception:
-            pass
-        _popup_close_job = None
+    _popup_impl._cancel_popup_autoclose(_popup_app)
+
 
 def _popup_autoclose_check():
-    global _popup_close_job
-    _popup_close_job = None
-    if popup_window is None:
-        return
-    if (color_picker_dialog is not None
-            and (color_picker_dialog.picking
-                 or color_picker_dialog.is_open())):
-        return
-    if time.monotonic() - _popup_opened_at < 0.5:
-        _popup_close_job = root_window.after(120, _popup_autoclose_check)
-        return
-    close_popup()
+    _popup_impl._popup_autoclose_check(_popup_app)
+
 
 def _schedule_popup_autoclose():
-    global _popup_close_job
-    _cancel_popup_autoclose()
-    _popup_close_job = root_window.after(160, _popup_autoclose_check)
+    _popup_impl._schedule_popup_autoclose(_popup_app)
+
 
 def _cancel_popup_watch():
-    global _popup_watch_job
-    if _popup_watch_job is not None:
-        try:
-            root_window.after_cancel(_popup_watch_job)
-        except Exception:
-            pass
-        _popup_watch_job = None
+    _popup_impl._cancel_popup_watch(_popup_app)
+
 
 def _popup_watch_check():
-    global _popup_watch_job
-    _popup_watch_job = None
-    if popup_window is None:
-        return
-    if color_picker_dialog is not None and color_picker_dialog.is_open():
-        _popup_watch_job = root_window.after(180, _popup_watch_check)
-        return
-    if time.monotonic() - _popup_opened_at < 0.5:
-        _popup_watch_job = root_window.after(180, _popup_watch_check)
-        return
-    try:
-        hwnd = _dim_root_hwnd(popup_window) or popup_window.winfo_id()
-        fg = _user32.GetForegroundWindow()
-        if fg and (fg == hwnd or _user32.GetAncestor(fg, 2) == hwnd):
-            _popup_watch_job = root_window.after(180, _popup_watch_check)
-            return
-    except Exception:
-        pass
-    close_popup()
+    _popup_impl._popup_watch_check(_popup_app)
+
 
 def _start_popup_watch():
-    global _popup_watch_job
-    _cancel_popup_watch()
-    _popup_watch_job = root_window.after(200, _popup_watch_check)
+    _popup_impl._start_popup_watch(_popup_app)
+
 
 def _cancel_mouse_watch():
-    global _mouse_watch_job
-    if _mouse_watch_job is not None:
-        try:
-            root_window.after_cancel(_mouse_watch_job)
-        except Exception:
-            pass
-        _mouse_watch_job = None
+    _popup_impl._cancel_mouse_watch(_popup_app)
+
 
 def _hwnd_inside(hwnd, top):
-    if not hwnd or not top:
-        return False
-    try:
-        user32 = _user32
-        rh = user32.GetAncestor(hwnd, 2) or hwnd
-        rt = user32.GetAncestor(top, 2) or top
-        return rh == rt
-    except Exception:
-        return False
+    return _popup_impl._hwnd_inside(_popup_app, hwnd, top)
+
 
 def _mouse_watch_check():
-    global _mouse_watch_job, _mouse_watch_armed, _mouse_was_down
-    _mouse_watch_job = None
-    if popup_window is None:
-        _destroy_orphan_popups()
-        return
-    try:
-        import ctypes.wintypes as wt
-        down = bool(_user32.GetAsyncKeyState(0x01) & 0x8000)
-        if not _mouse_watch_armed:
-            if not down:
-                _mouse_watch_armed = True
-            _mouse_watch_job = root_window.after(70, _mouse_watch_check)
-            return
-        if down and not _mouse_was_down:
-            pt = wt.POINT()
-            _user32.GetCursorPos(ctypes.byref(pt))
-            hwnd = _user32.WindowFromPoint(pt)
-            popup_hwnd = _dim_root_hwnd(popup_window) or popup_window.winfo_id()
-            if color_picker_dialog is not None and color_picker_dialog.is_open():
-                # The click that opened the Color window is still inside the
-                # popup; ignore that initiating click (and short follow-ups).
-                if (color_picker_dialog is not None
-                        and time.monotonic()
-                        - color_picker_dialog.opened_at < 0.35):
-                    _mouse_was_down = down
-                    _mouse_watch_job = root_window.after(70, _mouse_watch_check)
-                    return
-                color_hwnd = (_dim_root_hwnd(color_picker_dialog.window)
-                              or color_picker_dialog.window.winfo_id())
-                if _hwnd_inside(hwnd, color_hwnd):
-                    _mouse_was_down = down
-                    _mouse_watch_job = root_window.after(70, _mouse_watch_check)
-                    return
-                close_color_picker()
-                if _hwnd_inside(hwnd, popup_hwnd):
-                    try:
-                        popup_window.focus_force()
-                    except Exception:
-                        pass
-                    _mouse_was_down = down
-                    _mouse_watch_job = root_window.after(70, _mouse_watch_check)
-                    return
-            if not _hwnd_inside(hwnd, popup_hwnd):
-                close_popup()
-                return
-        _mouse_was_down = down
-    except Exception:
-        pass
-    if popup_window is not None:
-        _mouse_watch_job = root_window.after(70, _mouse_watch_check)
+    _popup_impl._mouse_watch_check(_popup_app)
+
 
 def _start_mouse_watch():
-    global _mouse_watch_job, _mouse_watch_armed, _mouse_was_down
-    _cancel_mouse_watch()
-    _mouse_watch_armed = bool(_user32.GetAsyncKeyState(0x01) & 0x8000)
-    _mouse_was_down = _mouse_watch_armed
-    _mouse_watch_job = root_window.after(80, _mouse_watch_check)
+    _popup_impl._start_mouse_watch(_popup_app)
+
 
 def _popup_orphans():
     try:
