@@ -78,3 +78,43 @@ def box_key_at(boxes, x: float, y: float):
         if x0 <= x <= x1 and y0 <= y <= y1:
             return monitor["key"]
     return None
+
+
+def popup_position(pw: int, ph: int, icon, work_area, scale: float = 1.0):
+    """Place the popup next to the tray icon or in the work-area corner.
+
+    ``icon`` is ``(left, top, right, bottom)`` or None; ``work_area`` is
+    ``(left, top, right, bottom)``.
+    """
+    wl, wt, wr, wb = work_area
+    if icon:
+        il, it, ir, ib = icon
+        left_taskbar = ir <= wl
+        right_taskbar = il >= wr
+        if left_taskbar or right_taskbar:
+            # Vertical taskbar: anchor to the bottom corner where the
+            # clock/notification area lives.
+            x = (wl + 8) if left_taskbar else (wr - pw - 8)
+            y = wb - ph - 8
+            x = max(wl + 6, min(wr - pw - 6, x))
+            y = max(wt + 6, min(wb - ph - 6, y))
+            return int(x), int(y)
+        space_above = it - wt
+        space_below = wb - ib
+        if space_above >= ph + 8 and space_above >= space_below:
+            y = it - ph - 8
+        elif space_below >= ph + 8:
+            y = ib + 8
+        else:
+            y = it - ph - 8 if space_above >= space_below else ib + 8
+        gap_left = il - wl
+        gap_right = wr - ir
+        if gap_left < gap_right and gap_left < int(80 * scale):
+            x = wl + 8
+        else:
+            x = wr - pw - 8
+        x = max(wl + 6, min(wr - pw - 6, x))
+        y = max(wt + 6, min(wb - ph - 6, y))
+        return int(x), int(y)
+    return (int(max(wl + 6, wr - pw - int(10 * scale))),
+            int(max(wt + 6, wb - ph - int(60 * scale))))

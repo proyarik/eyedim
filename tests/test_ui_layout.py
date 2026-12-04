@@ -10,6 +10,7 @@ from eyedim_ui.layout import (  # noqa: E402
     box_key_at,
     mini_map_boxes,
     monitor_position_text,
+    popup_position,
 )
 
 
@@ -75,6 +76,45 @@ class TestMiniMapBoxes(unittest.TestCase):
         b = boxes[0]
         self.assertEqual(box_key_at(boxes, b[1], b[2]), "a")
         self.assertIsNone(box_key_at(boxes, -1, -1))
+
+
+class TestPopupPosition(unittest.TestCase):
+    area = (0, 0, 1000, 800)
+
+    def test_no_icon_bottom_right(self):
+        x, y = popup_position(300, 400, None, self.area, 1.0)
+        self.assertEqual(x, 690)
+        self.assertEqual(y, 340)
+
+    def test_top_taskbar_places_below(self):
+        icon = (950, 0, 990, 30)
+        x, y = popup_position(300, 400, icon, self.area, 1.0)
+        self.assertEqual(y, 38)
+        self.assertEqual(x, 692)
+
+    def test_bottom_taskbar_places_above(self):
+        icon = (950, 770, 990, 800)
+        x, y = popup_position(300, 400, icon, self.area, 1.0)
+        self.assertEqual(y, 362)
+        self.assertEqual(x, 692)
+
+    def test_right_vertical_taskbar(self):
+        icon = (1000, 700, 1030, 740)
+        x, y = popup_position(300, 400, icon, self.area, 1.0)
+        self.assertEqual(x, 692)
+        self.assertEqual(y, 392)
+
+    def test_left_vertical_taskbar(self):
+        icon = (-30, 700, 0, 740)
+        x, y = popup_position(300, 400, icon, self.area, 1.0)
+        self.assertEqual(x, 8)
+        self.assertEqual(y, 392)
+
+    def test_positions_are_clamped(self):
+        x, y = popup_position(2000, 2000, (950, 770, 990, 800),
+                              self.area, 1.0)
+        self.assertGreaterEqual(x, 6)
+        self.assertGreaterEqual(y, 6)
 
 
 if __name__ == "__main__":

@@ -148,6 +148,7 @@ from eyedim_ui.layout import (
     box_key_at,
     mini_map_boxes,
     monitor_position_text,
+    popup_position,
 )
 from eyedim_ui.widgets import ThinSlider
 
@@ -4313,42 +4314,11 @@ def _popup_screen_position(pw, ph):
     """Place the popup next to the tray icon, independent of taskbar edge."""
     icon = _tray_icon_rect()
     if icon:
-        il, it, ir, ib = icon
-        cx, cy = (il + ir) // 2, (it + ib) // 2
+        cx, cy = (icon[0] + icon[2]) // 2, (icon[1] + icon[3]) // 2
         area = _monitor_work_area_at(cx, cy) or _active_monitor_work_area()
-        wl, wt, wr, wb = area
-        left_taskbar = ir <= wl
-        right_taskbar = il >= wr
-        if left_taskbar or right_taskbar:
-            # For a vertical taskbar anchor to the bottom corner, where the
-            # clock/notification area lives, instead of above the tray icon.
-            x = (wl + 8) if left_taskbar else (wr - pw - 8)
-            y = wb - ph - 8
-            x = max(wl + 6, min(wr - pw - 6, x))
-            y = max(wt + 6, min(wb - ph - 6, y))
-            return int(x), int(y)
-        space_above = it - wt
-        space_below = wb - ib
-        if space_above >= ph + 8 and space_above >= space_below:
-            y = it - ph - 8
-        elif space_below >= ph + 8:
-            y = ib + 8
-        else:
-            y = it - ph - 8 if space_above >= space_below else ib + 8
-        # Keep the popup in the taskbar corner, not under the tray icon's
-        # horizontal position (the notification area may be far from the edge).
-        gap_left = il - wl
-        gap_right = wr - ir
-        if gap_left < gap_right and gap_left < int(80 * _ui_scale()):
-            x = wl + 8
-        else:
-            x = wr - pw - 8
-        x = max(wl + 6, min(wr - pw - 6, x))
-        y = max(wt + 6, min(wb - ph - 6, y))
-        return int(x), int(y)
-    wl, wt, wr, wb = _active_monitor_work_area()
-    return (int(max(wl + 6, wr - pw - int(10 * _ui_scale()))),
-            int(max(wt + 6, wb - ph - int(60 * _ui_scale()))))
+    else:
+        area = _active_monitor_work_area()
+    return popup_position(pw, ph, icon, area, _ui_scale())
 
 _LowLevelMouseProc = ctypes.WINFUNCTYPE(wintypes.LPARAM, ctypes.c_int,
                                         wintypes.WPARAM, wintypes.LPARAM)
