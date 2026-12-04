@@ -30,11 +30,12 @@
 | `f7e8655` | 4a: `eyedim_ui/colors.py` |
 | `b6ec788` | 4b: `eyedim_ui/layout.py` |
 | `2509946` | 4c: `ThinSlider` в `eyedim_ui/widgets.py` |
+| `9dcde50` | 4d: color history helpers |
 
 Проверки на момент чекпоинта:
 
 - `python -m py_compile` всех модулей — OK.
-- `python -m unittest discover -s tests -p "test_*.py"` — **201/201 OK**.
+- `python -m unittest discover -s tests -p "test_*.py"` — **205/205 OK**.
 - PyInstaller `--onedir` собирается, все `eyedim_*` модули в архиве.
 - Live smoke на двух iiyama: старт, popup/tray, set brightness/night/dim, target, refresh,
   offline-монитор, save; после quit яркость 16/16, гамма нейтральна.
