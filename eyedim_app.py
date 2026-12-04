@@ -153,6 +153,7 @@ from eyedim_ui.about import (
     initial_about_position,
 )
 from eyedim_ui.about_dialog import AboutDialog
+from eyedim_ui.color_picker import initial_color_state, picker_layout
 from eyedim_ui.fonts import ui_font as _ui_font
 from eyedim_ui.images import PhotoCache, tinted_icon
 from eyedim_ui.scale import ui_scale
@@ -2362,26 +2363,14 @@ def _show_color_picker_ui():
 
     _picking_color = True
     prev_accent = accent_color
-    init_r, init_g, init_b = _hex_to_rgb(accent_color)
-    h0, s0, v0 = _rgb_to_hsv(init_r, init_g, init_b)
-    state = {
-        "hue": h0 if (s0 > 0.02 and v0 > 0.02) else 32.0,
-        "sat": max(0.08, min(1.0, s0 if s0 > 0.02 else 0.9)),
-        "val": max(0.22, min(1.0, v0 if v0 > 0.02 else 0.85)),
-        "lum": 1.0,
-        "hex": accent_color,
-        "sampling": False,
-        "wait_release": False,
-        "sample_job": None,
-        "sample_prev_hex": accent_color,
-    }
-
+    state = initial_color_state(accent_color)
     scale = _ui_scale()
-    spec_w = int(264 * scale)
-    spec_h = int(136 * scale)
-    lum_w = int(18 * scale)
-    swatch_sz = int(76 * scale)
-    ctrl_h = int(30 * scale)
+    layout = picker_layout(scale)
+    spec_w = layout["spec_w"]
+    spec_h = layout["spec_h"]
+    lum_w = layout["lum_w"]
+    swatch_sz = layout["swatch_sz"]
+    ctrl_h = layout["ctrl_h"]
 
     root_window.update_idletasks()
     win = tk.Toplevel(root_window)
