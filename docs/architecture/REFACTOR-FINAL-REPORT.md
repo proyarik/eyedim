@@ -54,6 +54,9 @@ popup, слайдеры, цвета/изображения, layout/scale/fonts).
 - `python -m py_compile` всех `eyedim_*.py` + `eyedim_ui/*.py` → OK.
 - PyInstaller `--onedir` + exe smoke 2026-12-04 10:40; live popup/color/panel/
   About probes; brightness 16/16, gamma neutral, no Eyedim processes.
+- Release `release-v2.3.19/eyedim.exe` + zip пересобраны (SHA256
+  `1994D51FAD256A091B7950AB3C2D8B70F7ECBCC65A4047B619D03DAC921CA94B`),
+  exe smoke 10:42.
 - Документация: `docs/architecture/monitor-state-refactor.md`,
   `docs/architecture/REFACTOR-STATUS.md`.
 - Git: рабочее дерево чистое, кроме untracked `test/`; push не делался.
