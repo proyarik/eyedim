@@ -8,7 +8,7 @@
 layout/scale/fonts. Полный UI-split (popup, color picker, panel test,
 `eyedim_app.main()`) и остаток stage 5 остаются.
 
-Состояние на чекпоинте: **263/263 unittest OK**, `py_compile` всех модулей,
+Состояние на чекпоинте: **269/269 unittest OK**, `py_compile` всех модулей,
 PyInstaller `--onedir` собирается, exe стартует и показывает трей; после
 проверок яркость 16/16, гамма нейтральна, процессов Eyedim нет.
 `eyedim.pyw` — тонкий entry point, `import eyedim_app` не поднимает Tk/трей.
@@ -41,8 +41,9 @@ PyInstaller `--onedir` собирается, exe стартует и показ�
 - `save_config` сериализует state (`to_config`) с orphan-ключами.
 - Brightness worker/VCP writer/gamma/restore/dim controller/tray menu/About
   вынесены без изменения поведения; каждый подэтап проверен reviewer’ом.
-- 263 теста: state/refresh/monitors/settings/gamma/brightness/winapi/dimming/
-  UI-color/layout/slider/labels/fonts/about/images/scale/widgets/tray/entry.
+- 269 тестов: state/refresh/monitors/settings/gamma/brightness/winapi/dimming/
+  UI-color/layout/slider/labels/fonts/about/images/scale/widgets/tray/entry/
+  color-picker helpers.
 
 ## Что осталось (следующая сессия)
 
