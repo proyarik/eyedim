@@ -85,6 +85,7 @@ from ctypes import wintypes
 import math
 import sys
 import os
+from contextlib import contextmanager
 import winreg
 import threading
 import queue
@@ -161,6 +162,7 @@ from eyedim_ui.panel_patterns import (
     PANEL_TEST_SOLIDS,
     panel_test_patterns,
 )
+from eyedim_ui.panel_test import PanelTestController
 from eyedim_ui.scale import ui_scale
 from eyedim_ui.labels import (
     target_name as _target_name_impl,
@@ -692,8 +694,7 @@ _color_focus_job = None
 _color_opened_at = 0.0
 _popup_opened_at = 0.0
 _last_popup_close_at = 0.0
-panel_test_windows = []
-_panel_test_hint_job = None
+panel_controller = None
 tray_icon_ref = None
 brightness_slider_ref = None
 night_slider_ref = None
@@ -3753,169 +3754,39 @@ def _monitor_rects():
         rects = [(0, 0, root_window.winfo_screenwidth(), root_window.winfo_screenheight())]
     return rects
 
-def show_panel_test(icon=None, item=None):
-    ui_call(_toggle_panel_test)
+@contextmanager
+def _panel_dpi_scope():
+    user32 = _user32
+    old_ctx = None
+    try:
+        user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+        user32.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+        old_ctx = user32.SetThreadDpiAwarenessContext(_DPI_AWARE_CONTEXT)
+    except Exception:
+        old_ctx = None
+    try:
+        yield
+    finally:
+        if old_ctx:
+            try:
+                user32.SetThreadDpiAwarenessContext(
+                    ctypes.c_void_p(old_ctx))
+            except Exception:
+                pass
 
-def _toggle_panel_test():
-    if panel_test_windows:
-        close_panel_test()
-    else:
-        _open_panel_test()
+
+def _panel_test_rects():
+    return _monitor_rects()
+
+
+def show_panel_test(icon=None, item=None):
+    if panel_controller is not None:
+        ui_call(panel_controller.toggle)
+
 
 def close_panel_test(restore_gamma=True):
-    global panel_test_windows, _panel_test_hint_job
-    wins = panel_test_windows
-    if not wins:
-        return
-    panel_test_windows = []
-    if _panel_test_hint_job is not None:
-        try:
-            root_window.after_cancel(_panel_test_hint_job)
-        except Exception:
-            pass
-        _panel_test_hint_job = None
-    for win in wins:
-        try:
-            win.destroy()
-        except Exception:
-            pass
-    _set_dim_suppressed(False)
-    if restore_gamma and not _shutting_down.is_set():
-        restore_gamma_for_all_monitors()
-
-def _open_panel_test():
-    global panel_test_windows, _panel_test_hint_job
-    close_popup()
-    close_about()
-    prev_suppressed = dim_controller.suppressed
-    screens = []
-    gamma_applied = False
-    try:
-        _set_dim_suppressed(True)
-
-        user32 = _user32
-        old_ctx = None
-        try:
-            user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
-            user32.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
-            old_ctx = user32.SetThreadDpiAwarenessContext(
-                _DPI_AWARE_CONTEXT)
-        except Exception:
-            old_ctx = None
-        try:
-            for left, top, right, bottom in _monitor_rects():
-                w, h = right - left, bottom - top
-                win = tk.Toplevel(root_window, bg="black")
-                win.overrideredirect(True)
-                win.attributes("-topmost", True)
-                win.geometry(f"{w}x{h}+{left}+{top}")
-                canvas = tk.Canvas(win, width=w, height=h, bg="black",
-                                   highlightthickness=0, cursor="none")
-                canvas.pack(fill=tk.BOTH, expand=True)
-                screens.append((win, canvas, w, h))
-            root_window.update_idletasks()
-        finally:
-            if old_ctx:
-                try:
-                    user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(old_ctx))
-                except Exception:
-                    pass
-
-        if not screens:
-            raise RuntimeError("no screens for panel test")
-        panel_test_windows = [s[0] for s in screens]
-        request_gamma_update(0, 50, instant=True, all_monitors=True)
-        gamma_applied = True
-
-        total = len(PANEL_TEST_SOLIDS) + len(PANEL_TEST_PATTERNS)
-        state = {"i": 0}
-        photos = {}
-
-        def hide_hint():
-            global _panel_test_hint_job
-            _panel_test_hint_job = None
-            for _win, canvas, _w, _h in screens:
-                try:
-                    if canvas.winfo_exists():
-                        canvas.delete("hint")
-                except Exception:
-                    pass
-
-        def draw(canvas, w, h, i):
-            canvas.delete("all")
-            if i < len(PANEL_TEST_SOLIDS):
-                canvas.config(bg="#%02x%02x%02x" % PANEL_TEST_SOLIDS[i])
-                return
-            key = (i, w, h)
-            if key not in photos:
-                from PIL import ImageTk
-                img = PANEL_TEST_PATTERNS[i - len(PANEL_TEST_SOLIDS)](w, h)
-                photos[key] = ImageTk.PhotoImage(img, master=canvas)
-            canvas.config(bg="black")
-            canvas.create_image(0, 0, image=photos[key], anchor="nw")
-
-        def draw_hint(canvas, w, h, text):
-            font_px = max(11, h // 70)
-            tid = canvas.create_text(w // 2, h - h // 16, text=text, fill="#eeeeee",
-                                     font=("Segoe UI", -font_px), tags="hint")
-            x0, y0, x1, y1 = canvas.bbox(tid)
-            pad = font_px // 2
-            bg = canvas.create_rectangle(x0 - pad * 2, y0 - pad, x1 + pad * 2, y1 + pad,
-                                         fill="#202020", outline="#3a3a3a", tags="hint")
-            canvas.tag_lower(bg, tid)
-
-        def show():
-            global _panel_test_hint_job
-            i = state["i"]
-            names = t("test_screens")
-            text = t("test_hint").format(i + 1, total, names[i] if i < len(names) else "")
-            for _win, canvas, w, h in screens:
-                draw(canvas, w, h, i)
-                draw_hint(canvas, w, h, text)
-            if _panel_test_hint_job is not None:
-                try:
-                    root_window.after_cancel(_panel_test_hint_job)
-                except Exception:
-                    pass
-            _panel_test_hint_job = root_window.after(PANEL_TEST_HINT_MS, hide_hint)
-
-        def step(delta):
-            if not panel_test_windows:
-                return
-            state["i"] = (state["i"] + delta) % total
-            show()
-
-        for win, _canvas, _w, _h in screens:
-            win.bind("<Button-1>", lambda e: step(1))
-            win.bind("<space>", lambda e: step(1))
-            win.bind("<Right>", lambda e: step(1))
-            win.bind("<Return>", lambda e: step(1))
-            win.bind("<Button-3>", lambda e: step(-1))
-            win.bind("<Left>", lambda e: step(-1))
-            win.bind("<BackSpace>", lambda e: step(-1))
-            win.bind("<Escape>", lambda e: close_panel_test())
-
-        show()
-        for win, _canvas, _w, _h in screens:
-            win.lift()
-        screens[0][0].focus_force()
-    except Exception as exc:
-        _tray_debug(f"panel test failed: {exc!r}")
-        panel_test_windows = []
-        if _panel_test_hint_job is not None:
-            try:
-                root_window.after_cancel(_panel_test_hint_job)
-            except Exception:
-                pass
-            _panel_test_hint_job = None
-        for win, _canvas, _w, _h in screens:
-            try:
-                win.destroy()
-            except Exception:
-                pass
-        _set_dim_suppressed(prev_suppressed)
-        if gamma_applied and not _shutting_down.is_set():
-            restore_gamma_for_all_monitors(instant=True)
+    if panel_controller is not None:
+        panel_controller.close(restore_gamma)
 
 def quit_app(icon, item):
     global _exiting
@@ -4227,7 +4098,7 @@ def _tray_fallback_check():
 
 
 def main():
-    global tray_icon_ref, brightness_thread, _app_started
+    global tray_icon_ref, brightness_thread, _app_started, panel_controller
 
     threading.Thread(target=_save_worker, daemon=True).start()
     threading.Thread(target=tk_thread_main, daemon=True).start()
@@ -4250,6 +4121,26 @@ def main():
 
     _ensure_writable_temp()
     _tray_debug(f"start argv={sys.argv!r}")
+
+    panel_controller = PanelTestController(
+        tk=tk,
+        root=root_window,
+        rects=_panel_test_rects,
+        solids=PANEL_TEST_SOLIDS,
+        patterns=PANEL_TEST_PATTERNS,
+        hint_ms=PANEL_TEST_HINT_MS,
+        translate=t,
+        close_popup=close_popup,
+        close_about=close_about,
+        get_suppressed=lambda: dim_controller.suppressed,
+        set_suppressed=_set_dim_suppressed,
+        request_neutral=lambda: request_gamma_update(
+            0, 50, instant=True, all_monitors=True),
+        restore_gamma=lambda: restore_gamma_for_all_monitors(instant=True),
+        shutting_down=_shutting_down,
+        logger=_tray_debug,
+        dpi_scope=_panel_dpi_scope,
+    )
 
     tray_icon_ref = build_tray_icon(
         pystray,
