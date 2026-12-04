@@ -68,7 +68,8 @@ Pure modules:
 - `eyedim_brightness.py` — spring math for brightness animation;
 - `eyedim_winapi.py` — Win32 gamma adapter;
 - `eyedim_ui/colors.py` — color conversions and spectrum images;
-- `eyedim_ui/layout.py` — monitor position and mini-map layout.
+- `eyedim_ui/layout.py` — monitor position and mini-map layout;
+- `eyedim_tray.py` — tray menu construction.
 
 See `docs/architecture/monitor-state-refactor.md` for the design and remaining
 steps, and `docs/architecture/REFACTOR-STATUS.md` for the current checkpoint.
@@ -79,8 +80,8 @@ steps, and `docs/architecture/REFACTOR-STATUS.md` for the current checkpoint.
 python -m unittest discover -s tests -p "test_*.py" -v
 ```
 
-The suite currently has 241 tests (pure state/refresh/enumerate/settings/
-gamma/brightness/winapi/dimming/UI helpers plus fakes). On Windows you can also run
+The suite currently has 244 tests (pure state/refresh/enumerate/settings/
+gamma/brightness/winapi/dimming/UI/tray helpers plus fakes). On Windows you can also run
 `tests\run-tests.ps1`; CI runs the same commands on `windows-latest`.
 
 ## Building a standalone .exe
