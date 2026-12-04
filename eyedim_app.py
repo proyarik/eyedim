@@ -157,6 +157,7 @@ from eyedim_ui.about import (
 from eyedim_ui.about_dialog import AboutDialog
 from eyedim_ui.color_picker import (
     apply_hsv_from_hex,
+    eyedropper_action,
     initial_color_state,
     picker_layout,
     picker_position,
@@ -2727,20 +2728,22 @@ def _show_color_picker_ui():
         r_pressed = bool(r_state & 0x8001)
         esc_pressed = bool(esc_state & 0x8001)
 
-        if state["wait_release"]:
-            if not l_down:
-                state["wait_release"] = False
-        else:
-            if esc_pressed or r_pressed:
-                stop_eyedropper(restore_on_cancel=True)
-                return
+        action = eyedropper_action(
+            l_down, l_pressed, r_pressed, esc_pressed,
+            state["wait_release"])
+        if action == "release_done":
+            state["wait_release"] = False
+        elif action == "cancel":
+            stop_eyedropper(restore_on_cancel=True)
+            return
+        elif action in ("sample", "sample_finish"):
             rgb = _sample_cursor_rgb()
             if rgb is not None:
                 sampled_hex = _rgb_to_hex(*rgb)
                 if sampled_hex != state["hex"]:
                     apply_hsv_from_hex_local(sampled_hex)
                     update_live_preview(sampled_hex)
-            if l_pressed:
+            if action == "sample_finish":
                 stop_eyedropper(restore_on_cancel=False)
                 try:
                     win.focus_force()

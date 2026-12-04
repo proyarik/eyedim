@@ -81,6 +81,18 @@ def update_lum_wheel(state: dict, raw_delta: float, num: int,
     state["lum"] = max(0.12, min(1.0, state["lum"] + notches * step))
 
 
+def eyedropper_action(l_down: bool, l_pressed: bool, r_pressed: bool,
+                      esc_pressed: bool, wait_release: bool) -> str:
+    """Return the next eyedropper action from polled mouse/key states."""
+    if wait_release:
+        return "wait" if l_down else "release_done"
+    if esc_pressed or r_pressed:
+        return "cancel"
+    if l_pressed:
+        return "sample_finish"
+    return "sample"
+
+
 def picker_position(pw: int, ph: int, popup_rect, work_area):
     """Place the picker near the popup or centered in the work area."""
     wl, wt, wr, wb = work_area

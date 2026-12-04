@@ -8,6 +8,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from eyedim_ui.color_picker import (  # noqa: E402
     apply_hsv_from_hex,
+    eyedropper_action,
     initial_color_state,
     picker_layout,
     picker_position,
@@ -110,6 +111,38 @@ class TestPickerStateMath(unittest.TestCase):
         state["lum"] = 1.0
         update_lum_wheel(state, 120, 0)
         self.assertEqual(state["lum"], 1.0)
+
+
+class TestEyedropperAction(unittest.TestCase):
+    def test_wait_while_held(self):
+        self.assertEqual(
+            eyedropper_action(True, True, False, False, True), "wait")
+
+    def test_wait_release(self):
+        self.assertEqual(
+            eyedropper_action(False, False, False, False, True),
+            "release_done")
+
+    def test_cancel_escape(self):
+        self.assertEqual(
+            eyedropper_action(False, False, False, True, False), "cancel")
+
+    def test_cancel_right_click(self):
+        self.assertEqual(
+            eyedropper_action(False, False, True, False, False), "cancel")
+
+    def test_sample_and_finish(self):
+        self.assertEqual(
+            eyedropper_action(True, True, False, False, False),
+            "sample_finish")
+
+    def test_sample(self):
+        self.assertEqual(
+            eyedropper_action(True, False, False, False, False), "sample")
+
+    def test_cancel_precedes_finish(self):
+        self.assertEqual(
+            eyedropper_action(True, True, True, False, False), "cancel")
 
 
 class TestPickerPosition(unittest.TestCase):
