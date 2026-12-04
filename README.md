@@ -72,7 +72,8 @@ Pure modules:
 - `eyedim_tray.py` — tray menu construction.
 
 See `docs/architecture/monitor-state-refactor.md` for the design and remaining
-steps, and `docs/architecture/REFACTOR-STATUS.md` for the current checkpoint.
+steps, `docs/architecture/REFACTOR-STATUS.md` for the current checkpoint, and
+`docs/architecture/REFACTOR-FINAL-REPORT.md` for the detailed final report.
 
 ## Running tests
 
