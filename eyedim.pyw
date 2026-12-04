@@ -143,6 +143,7 @@ from eyedim_ui.layout import (
     mini_map_boxes,
     monitor_position_text,
 )
+from eyedim_ui.widgets import ThinSlider
 
 # --- SYSTEM CONSTANTS ---
 DWMWA_WINDOW_CORNER_PREFERENCE = 33
@@ -3111,81 +3112,16 @@ def _thumb_photo(diameter, color):
         d.ellipse([c - r, c - r, c + r, c + r], fill=color)
     return _ui_photo(key, diameter, diameter, paint)
 
-class ThinSlider(tk.Canvas):
-    def __init__(self, parent, from_=0, to=100, command=None, initial=0):
-        self._scale = _ui_scale()
-        super().__init__(parent, height=int(22 * self._scale), bg=PANEL_BG, highlightthickness=0)
-        self.from_ = from_
-        self.to = to
-        self.command = command
-        self._value = initial
-
-        self.bind("<Configure>", self.draw)
-        self.bind("<Button-1>", self.on_click)
-        self.bind("<B1-Motion>", self.on_drag)
-        self.bind("<MouseWheel>", self.on_wheel)
-        self.bind("<Button-4>", self.on_wheel)
-        self.bind("<Button-5>", self.on_wheel)
-
-    def get(self):
-        return self._value
-
-    def set(self, val, update_command=True):
-        val = max(self.from_, min(self.to, int(val)))
-        if val == self._value:
-            return
-        self._value = val
-        self.draw()
-        if update_command and self.command:
-            self.command(self._value)
-
-    def draw(self, event=None):
-        self.delete("all")
-        w = self.winfo_width()
-        h = self.winfo_height()
-
-        thumb_size = int(12 * self._scale)
-        margin = thumb_size // 2 + int(2 * self._scale)
-        line_y = h // 2
-        inner_w = w - 2 * margin
-
-        if self.to > self.from_ and inner_w > 0:
-            pos = margin + (inner_w * (self._value - self.from_) / (self.to - self.from_))
-        else:
-            pos = margin
-
-        if pos > margin:
-            self.create_rectangle(margin, line_y - 1, pos, line_y + 1,
-                                  fill=accent_color, outline="")
-        if pos < w - margin:
-            self.create_rectangle(pos, line_y - 1, w - margin, line_y + 1,
-                                  fill=TRACK_COLOR, outline="")
-
-        thumb_px = int(12 * self._scale)
-        self.create_image(pos, line_y,
-                          image=_thumb_photo(thumb_px, accent_color),
-                          anchor="center")
-    def _update_from_event(self, event):
-        w = self.winfo_width()
-        thumb_size = int(12 * self._scale)
-        margin = thumb_size // 2 + int(2 * self._scale)
-        inner_w = w - 2 * margin
-        if inner_w <= 0:
-            return
-        x = max(margin, min(w - margin, event.x))
-        fraction = (x - margin) / inner_w
-        val = self.from_ + fraction * (self.to - self.from_)
-        self.set(val, update_command=True)
-
-    def on_click(self, event):
-        self._update_from_event(event)
-
-    def on_drag(self, event):
-        self._update_from_event(event)
-
-    def on_wheel(self, event):
-        delta = 1 if event.delta > 0 or event.num == 4 else -1
-        self.set(self._value + delta * 3, update_command=True)
+def _make_slider(parent, **kwargs):
+    return ThinSlider(
+        parent,
+        scale=_ui_scale(),
+        accent=lambda: accent_color,
+        track=TRACK_COLOR,
+        background=PANEL_BG,
+        thumb_factory=_thumb_photo,
+        **kwargs,
+    )
 
 MINI_W, MINI_H = 84, 40
 mini_map_canvas_ref = None
@@ -3841,7 +3777,7 @@ def _show_popup_ui():
     draw_vector_sun(canvas_sun, int(13 * scale), int(11 * scale))
     _attach_tooltip(canvas_sun, t("tooltip_brightness"))
 
-    brightness_slider_ref = ThinSlider(frame, from_=0, to=100,
+    brightness_slider_ref = _make_slider(frame, from_=0, to=100,
                                        command=set_brightness, initial=sel.brightness)
     brightness_slider_ref.grid(row=1, column=1, columnspan=2, sticky="ew",
                                padx=(0, int(6 * scale)))
@@ -3858,7 +3794,7 @@ def _show_popup_ui():
     draw_vector_moon(canvas_moon, int(13 * scale), int(11 * scale), bg=PANEL_BG)
     _attach_tooltip(canvas_moon, t("tooltip_night_light"))
 
-    night_slider_ref = ThinSlider(frame, from_=0, to=100,
+    night_slider_ref = _make_slider(frame, from_=0, to=100,
                                   command=set_night_light, initial=sel.night_light)
     night_slider_ref.grid(row=2, column=1, columnspan=2, sticky="ew",
                           padx=(0, int(6 * scale)), pady=(int(2 * scale), 0))
@@ -3875,7 +3811,7 @@ def _show_popup_ui():
     draw_vector_dim(canvas_dim, int(13 * scale), int(11 * scale))
     _attach_tooltip(canvas_dim, t("tooltip_dim_overlay"))
 
-    dim_slider_ref = ThinSlider(frame, from_=0, to=100,
+    dim_slider_ref = _make_slider(frame, from_=0, to=100,
                                 command=set_dim, initial=sel.dim)
     dim_slider_ref.grid(row=3, column=1, columnspan=2, sticky="ew",
                         padx=(0, int(6 * scale)), pady=(int(2 * scale), 0))
@@ -3892,7 +3828,7 @@ def _show_popup_ui():
     draw_vector_contrast(canvas_contrast, int(13 * scale), int(11 * scale))
     _attach_tooltip(canvas_contrast, t("tooltip_contrast"))
 
-    contrast_slider_ref = ThinSlider(frame, from_=0, to=100,
+    contrast_slider_ref = _make_slider(frame, from_=0, to=100,
                                      command=set_contrast, initial=sel.contrast)
     contrast_slider_ref.grid(row=4, column=1, columnspan=2, sticky="ew",
                              padx=(0, int(6 * scale)), pady=(int(2 * scale), 0))
