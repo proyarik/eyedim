@@ -39,11 +39,12 @@
 | `0131eb4` | 4j: rounded canvas helper |
 | `d0ecb00` | 4k: UI scale helper |
 | `4fc13a1` | 4l: tray menu module |
+| `7a9d51f` | 4m: About dialog module |
 
 Проверки на момент чекпоинта:
 
 - `python -m py_compile` всех модулей — OK.
-- `python -m unittest discover -s tests -p "test_*.py"` — **244/244 OK**.
+- `python -m unittest discover -s tests -p "test_*.py"` — **250/250 OK**.
 - PyInstaller `--onedir` собирается, все `eyedim_*` модули в архиве.
 - Live smoke на двух iiyama: старт, popup/tray, set brightness/night/dim, target, refresh,
   offline-монитор, save; после quit яркость 16/16, гамма нейтральна.
