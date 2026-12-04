@@ -140,6 +140,7 @@ from eyedim_ui.colors import (
     rgb_to_hsv as _rgb_to_hsv,
     sanitize_history,
 )
+from eyedim_ui.fonts import ui_font as _ui_font
 from eyedim_ui.labels import (
     target_name as _target_name_impl,
     target_subtitle as _target_subtitle_impl,
@@ -882,17 +883,6 @@ def _ui_photo(key, w, h, paint, supersample=4):
     if len(cache) > limit:
         cache.popitem(last=False)
     return photo
-
-def _ui_font(size, bold=True):
-    names = ("segoeuib.ttf", "seguisb.ttf", "arialbd.ttf") if bold else \
-            ("segoeui.ttf", "arial.ttf")
-    px = max(6, int(round(size)))
-    for name in names:
-        try:
-            return ImageFont.truetype(name, px)
-        except Exception:
-            continue
-    return ImageFont.load_default()
 
 def _ui_clear_photo_cache():
     _ui_photo_cache.clear()
