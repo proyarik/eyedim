@@ -4,10 +4,7 @@ Set-Location (Split-Path -Parent $PSScriptRoot)
 
 $python = if ($env:EYEDIM_PYTHON) { $env:EYEDIM_PYTHON } else { "python" }
 
-& $python -m py_compile `
-    eyedim.pyw eyedim_app.py eyedim_core.py eyedim_monitors.py `
-    eyedim_refresh.py eyedim_state.py eyedim_settings.py eyedim_gamma.py `
-    eyedim_brightness.py eyedim_winapi.py
+& $python -c "import glob, py_compile; files = glob.glob('eyedim*.py') + glob.glob('eyedim_ui/*.py') + ['eyedim.pyw']; [py_compile.compile(f, doraise=True) for f in files]"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 & $python -m unittest discover -s tests -p "test_*.py" -v

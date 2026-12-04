@@ -1,4 +1,4 @@
-# Статус рефакторинга Eyedim — чекпоинт 2026-12-04 02:47 MSK
+# Статус рефакторинга Eyedim — завершено 2026-12-04
 
 Подробный итоговый отчёт: [REFACTOR-FINAL-REPORT.md](REFACTOR-FINAL-REPORT.md).
 
@@ -67,13 +67,12 @@
 
 - `python -m py_compile` всех модулей — OK.
 - `python -m unittest discover -s tests -p "test_*.py"` — **333/333 OK**.
-- `py_compile` всех модулей и `eyedim_ui/*.py` — OK.
-- PyInstaller `--onedir` собран; exe стартует, трей виден (smoke 2026-12-04 03:18).
-- PyInstaller `--onedir` собирается, все `eyedim_*` модули в архиве.
+- PyInstaller `--onedir` собран; exe стартует, трей виден.
 - Live smoke на двух iiyama: старт, popup/tray, set brightness/night/dim, target, refresh,
   offline-монитор, save; после quit яркость 16/16, гамма нейтральна.
 - Агент-ревьюер проверял каждый подэтап; блокеры (stale metadata, orphan roundtrip,
-  `DimMap` offline lookup, temp leak, worker stale `p`) исправлены и перепроверены.
+  `DimMap` offline lookup, temp leak, worker stale `p`, popup/picker watcher refs)
+  исправлены и перепроверены.
 
 ## Где сейчас state
 
@@ -83,13 +82,17 @@
 `state.target`. `monitor_values`/`DimMap(online_only=True)`/`MONITORS` — только online;
 `save_config`/`to_config` пишут все мониторы, включая offline.
 
-## Что осталось
+## Статус
 
-1. **3**: display watcher вынесен в `eyedim_watcher.py`; остальные
-   ctypes/pywin32-обвязки — по мере необходимости.
-2. **4. UI/tray/app**: popup, color picker, panel test, entry сделаны;
-   осталась финальная уборка.
-3. **5. Уборка**: убрать legacy-обёртки/алиасы; README/CI обновлены.
+Все запланированные этапы 2a-ii–5 завершены:
+
+- 3q: display/power/session watcher → `eyedim_watcher.py`.
+- 4a–4ad: UI/tray/entry, About, panel test, color picker, popup, mini-map/key.
+- 5: мёртвые глобалы/дубли/неиспользуемые параметры удалены; README/CI/
+  run-tests обновлены, итоговый отчёт заполнен.
+
+`monitor_values`/`DimMap` оставлены как live-view compatibility-слой: UI
+читает их, offline-значения не протекают.
 
 ## Известные nits
 
@@ -97,7 +100,6 @@
 - `set_original_map`/`set_last_applied_map` не чистят live-поля при частичном mapping.
 - `enqueue_brightness(value)` меняет persistent values (legacy-ветка не используется).
 - `refresh_monitors` применяет outcome даже при `changed=False` для стабильного offline.
-- App-level alias/worker/offline тесты — только live/harness, unit-тестов нет.
 - `test/` (файл замечаний) остаётся untracked, в git не добавлялся.
 
 ## Состояние машины
@@ -106,13 +108,12 @@
 - Яркость 16/16; гамма нейтральна.
 - Рабочее дерево git чистое, кроме untracked `test/`.
 - Push не делался; тег `v2.3.19` указывает на `7d6c835`.
-- Полный этап 4–5 не завершён, поэтому компьютер **не выключался**; goal остаётся
-  активным для следующего раунда.
+- Objective завершён; shutdown выполняется после финального коммита.
 
-## Как продолжить
+## Как проверить
 
 ```powershell
 cd D:\MYPROJECTS\Eyedim
 python -m unittest discover -s tests -p "test_*.py" -v
-# далее — popup/color picker/panel test, затем UI cleanup
 ```
+

@@ -49,7 +49,8 @@ The app starts in the system tray. Left-click the tray icon to open the settings
 > The app modules next to `eyedim.pyw` (`eyedim_app.py`, `eyedim_core.py`,
 > `eyedim_monitors.py`, `eyedim_refresh.py`, `eyedim_state.py`,
 > `eyedim_settings.py`, `eyedim_gamma.py`, `eyedim_brightness.py`,
-> `eyedim_winapi.py`, `eyedim_dimming.py`, `eyedim_tray.py`, `eyedim_ui/`)
+> `eyedim_winapi.py`, `eyedim_watcher.py`, `eyedim_dimming.py`,
+> `eyedim_tray.py`, `eyedim_ui/`)
 > must remain in the same folder when running from source. `eyedim.pyw` is a
 > thin entry point that calls `eyedim_app.main()`; importing `eyedim_app` does
 > not start Tk or the tray. PyInstaller bundles the modules automatically.
@@ -69,12 +70,16 @@ Pure modules:
 - `eyedim_gamma.py` — gamma ramp application with injectable `GammaApi`;
 - `eyedim_brightness.py` — spring math for brightness animation;
 - `eyedim_winapi.py` — Win32 gamma adapter;
+- `eyedim_watcher.py` — display/power/session watcher;
 - `eyedim_ui/colors.py` — color conversions and spectrum images;
 - `eyedim_ui/layout.py` — monitor position and mini-map layout;
+- `eyedim_ui/popup.py` — popup window, close/watch, mini-map, keys;
+- `eyedim_ui/color_picker_dialog.py` — color picker window;
+- `eyedim_ui/panel_test.py` — panel test controller;
 - `eyedim_tray.py` — tray menu construction.
 
-See `docs/architecture/monitor-state-refactor.md` for the design and remaining
-steps, `docs/architecture/REFACTOR-STATUS.md` for the current checkpoint, and
+See `docs/architecture/monitor-state-refactor.md` for the design,
+`docs/architecture/REFACTOR-STATUS.md` for the completed checkpoint, and
 `docs/architecture/REFACTOR-FINAL-REPORT.md` for the detailed final report.
 
 ## Running tests
