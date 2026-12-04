@@ -140,6 +140,11 @@ from eyedim_ui.colors import (
     rgb_to_hsv as _rgb_to_hsv,
     sanitize_history,
 )
+from eyedim_ui.about import (
+    center_geometry,
+    fit_about_size,
+    initial_about_position,
+)
 from eyedim_ui.fonts import ui_font as _ui_font
 from eyedim_ui.labels import (
     target_name as _target_name_impl,
@@ -2999,7 +3004,7 @@ def _show_about_ui():
 
     screen_width = win.winfo_screenwidth()
     screen_height = win.winfo_screenheight()
-    win.geometry(f"+{screen_width // 2 - int(130 * scale)}+{screen_height // 2 - int(152 * scale)}")
+    win.geometry(initial_about_position(scale, screen_width, screen_height))
 
     frame = tk.Frame(win, padx=int(12 * scale), pady=int(12 * scale), bg=PANEL_BG)
     win.config(bg=PANEL_BG)
@@ -3039,11 +3044,11 @@ def _show_about_ui():
         if about_window is not win:
             return
         win.update_idletasks()
-        pw = max(int(260 * scale), win.winfo_reqwidth())
-        ph = max(int(304 * scale), win.winfo_reqheight())
+        pw, ph = fit_about_size(
+            scale, win.winfo_reqwidth(), win.winfo_reqheight())
         sw = win.winfo_screenwidth()
         sh = win.winfo_screenheight()
-        win.geometry(f"{pw}x{ph}+{max(0, sw // 2 - pw // 2)}+{max(0, sh // 2 - ph // 2)}")
+        win.geometry(center_geometry(pw, ph, sw, sh))
 
     def show_qr(data):
         if about_window is not win or qr_lbl is None:
