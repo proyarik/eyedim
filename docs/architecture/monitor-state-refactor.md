@@ -1,19 +1,20 @@
 # Переход к `MonitorState`, модульная архитектура и тесты `enumerate/refresh`
 
-Статус: **этапы 0–2f и сервисы 3a–3f реализованы** (2026-12-04): добавлены
+Статус: **этапы 0–2f и сервисы 3a–3p реализованы; UI 4a–4o частично** (2026-12-04): добавлены
 `eyedim_monitors.py`, `eyedim_refresh.py`, `eyedim_state.py`,
 `eyedim_settings.py`, `eyedim_gamma.py`, `eyedim_brightness.py`,
-`eyedim_winapi.py`, `eyedim_dimming.py`; startup/runtime state принадлежит
-`AppState`, `current_*`/`target`-глобалы удалены, UI читает
+`eyedim_winapi.py`, `eyedim_dimming.py`, `eyedim_app.py`; startup/runtime state
+принадлежит `AppState`, `current_*`/`target`-глобалы удалены, UI читает
 `state.selection()`/`state.target`; отключённые мониторы сохраняются как
-`online=False`. ctypes/DXVA2-часть `eyedim_winapi` и UI/tray остаются в
-`eyedim.pyw`. Добавлены `tests/fakes.py`, `tests/test_monitors.py`,
+`online=False`. `eyedim.pyw` — тонкий entry point; импорт `eyedim_app` не
+поднимает Tk/трей. Display watcher и popup/color picker/panel test пока в
+`eyedim_app.py`. Добавлены `tests/fakes.py`, `tests/test_monitors.py`,
 `tests/test_refresh.py`, `tests/test_state.py`, `tests/test_settings.py`,
 `tests/test_gamma.py`, `tests/test_brightness.py`, `tests/test_winapi.py`,
 `tests/test_dimming.py`, `tests/test_ui_colors.py`,
 `tests/test_ui_labels.py`, `tests/test_ui_fonts.py`,
-`tests/test_ui_images.py`, `tests/test_winapi.py`; всего 261 тест.
-Этап 4 и остаток 3/5 — план.
+`tests/test_ui_images.py`, `tests/test_app_entry.py`; всего 263 теста.
+Этап 4 (popup/color picker/panel test) и остаток 3/5 — план.
 Основание: замечания 3.1–3.2 из `test/Eyedim_замечания_chatgpt_2.txt` и текущая практика
 поддержки `eyedim.pyw` (5 200 строк, один файл; на момент начала было 27 unit-тестов
 только для чистых функций).
@@ -634,7 +635,7 @@ Definition of done для каждого этапа:
    python -m py_compile eyedim.pyw eyedim_core.py eyedim_monitors.py eyedim_refresh.py
    python -m unittest discover -s tests -p "test_*.py" -v
    ```
-   Всего на момент этапа 1 — 86 тестов (с этапами 2a-ii/2e/2f/3/4a–4n — 261).
+   Всего на момент этапа 1 — 86 тестов (с этапами 2a-ii/2e/2f/3/4a–4o — 263).
 6. Live-проба: копия приложения с таймером `refresh_monitors()` на двух мониторах —
    refresh завершился без исключений, `original_brightness` перечитан (16/16),
    приложение корректно вышло.
@@ -706,6 +707,7 @@ hex/rgb/hsv-конверсии и spectrum-изображения без Tk; app
 4n: `eyedim_ui/images.tinted_icon` — tinted RGBA asset rendering.
 3o: `eyedim_winapi.init_dxva2`/`PHYSICAL_MONITOR`/`VCP_BRIGHTNESS` moved.
 3p: `dim_root_hwnd`/`make_click_through` moved to `eyedim_winapi`.
+4o: `eyedim_app.py` + thin `eyedim.pyw` (`main()`), import is UI-side-effect free.
 
 Проверка: 20 000 случайных конфигов/мониторов/current brightness (включая
 невалидные компоненты `values`) — проекция `AppState` совпала со старой
@@ -717,4 +719,5 @@ hex/rgb/hsv-конверсии и spectrum-изображения без Tk; app
 `tests/test_brightness.py` — 20, `tests/test_ui_colors.py` — 8,
 `tests/test_ui_layout.py` — 7, `tests/test_ui_slider.py` — 8, `tests/test_ui_labels.py` — 6,
 `tests/test_ui_layout.py` — 13, `tests/test_ui_fonts.py` — 4,
-`tests/test_ui_about.py` — 7, `tests/test_ui_images.py` — 5, `tests/test_ui_widgets.py` — 3, `tests/test_tray.py` — 3, `tests/test_ui_images.py` — 8, `tests/test_winapi.py` — 13. Всего 261 тест.
+`tests/test_ui_about.py` — 7, `tests/test_ui_images.py` — 5, `tests/test_ui_widgets.py` — 3, `tests/test_tray.py` — 3, `tests/test_ui_images.py` — 8, `tests/test_winapi.py` — 13, `tests/test_app_entry.py` — 2.
+Всего 263 теста.

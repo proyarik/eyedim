@@ -45,11 +45,12 @@
 | `20c38ec` | 4n: tinted icon rendering |
 | `b57eb2a` | 3o: DXVA2 init to winapi |
 | `679b6bb` | 3p: dim window Win32 helpers |
+| `f84c1a6` | 4o: `eyedim_app.py` + thin `eyedim.pyw` |
 
 Проверки на момент чекпоинта:
 
 - `python -m py_compile` всех модулей — OK.
-- `python -m unittest discover -s tests -p "test_*.py"` — **261/261 OK**.
+- `python -m unittest discover -s tests -p "test_*.py"` — **263/263 OK**.
 - `py_compile` всех модулей и `eyedim_ui/*.py` — OK.
 - PyInstaller `--onedir` собран; exe стартует, трей виден (smoke 2026-12-04 03:18).
 - PyInstaller `--onedir` собирается, все `eyedim_*` модули в архиве.
@@ -69,10 +70,10 @@
 ## Что осталось
 
 1. **3 (остаток)**: перенести остальные ctypes/pywin32/DXVA2-обвязки из
-   `eyedim.pyw` в `eyedim_winapi.py` (гамма-адаптер уже там).
-2. **4. UI/tray/app**:   - `eyedim_ui/` — popup, sliders, color picker, about, mini-map, panel test;
-   - `eyedim_tray.py` — pystray;
-   - `eyedim_app.py` с `main()`; `eyedim.pyw` — тонкий entry point.
+   `eyedim_app.py` в `eyedim_winapi.py` (гамма-адаптер, DXVA2 init и dim
+   helpers уже там).
+2. **4. UI/tray/app**: entry point split уже сделан (`eyedim_app.py` +
+   тонкий `eyedim.pyw`); остались popup, color picker и panel test.
 3. **5. Уборка**: `monitor_values` уже live-view; остались legacy-обёртки/алиасы,
    если получится убрать; README/CI уже обновлены.
 
@@ -99,5 +100,5 @@
 ```powershell
 cd D:\MYPROJECTS\Eyedim
 python -m unittest discover -s tests -p "test_*.py" -v
-# далее — 3f, затем UI/tray split
+# далее — popup/color picker/panel test, затем UI cleanup
 ```

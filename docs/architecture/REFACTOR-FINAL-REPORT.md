@@ -8,9 +8,10 @@
 layout/scale/fonts. Полный UI-split (popup, color picker, panel test,
 `eyedim_app.main()`) и остаток stage 5 остаются.
 
-Состояние на чекпоинте: **261/261 unittest OK**, `py_compile` всех модулей,
+Состояние на чекпоинте: **263/263 unittest OK**, `py_compile` всех модулей,
 PyInstaller `--onedir` собирается, exe стартует и показывает трей; после
 проверок яркость 16/16, гамма нейтральна, процессов Eyedim нет.
+`eyedim.pyw` — тонкий entry point, `import eyedim_app` не поднимает Tk/трей.
 
 ## Что вынесено
 
@@ -26,6 +27,7 @@ PyInstaller `--onedir` собирается, exe стартует и показ�
 | `eyedim_winapi.py` | gamma adapter, DXVA2 init, dim-window helpers |
 | `eyedim_dimming.py` | `DimController` |
 | `eyedim_tray.py` | tray menu construction |
+| `eyedim_app.py` | composition root, `main()`, watcher/quit |
 | `eyedim_ui/` | colors, layout, slider, labels, fonts, about geometry/dialog, images, scale, widgets |
 
 `eyedim.pyw` остаётся крупным app-модулем с popup/color picker/panel test,
@@ -39,28 +41,26 @@ PyInstaller `--onedir` собирается, exe стартует и показ�
 - `save_config` сериализует state (`to_config`) с orphan-ключами.
 - Brightness worker/VCP writer/gamma/restore/dim controller/tray menu/About
   вынесены без изменения поведения; каждый подэтап проверен reviewer’ом.
-- 261 тест: state/refresh/monitors/settings/gamma/brightness/winapi/dimming/
-  UI-color/layout/slider/labels/fonts/about/images/scale/widgets/tray.
+- 263 теста: state/refresh/monitors/settings/gamma/brightness/winapi/dimming/
+  UI-color/layout/slider/labels/fonts/about/images/scale/widgets/tray/entry.
 
 ## Что осталось (следующая сессия)
 
 1. **Stage 3 остаток**: display watcher и остальные ctypes-обвязки из
    `eyedim.pyw` → `eyedim_winapi.py`; app-level тесты/harness.
 2. **Stage 4**:
-   - popup UI (слайдеры уже вынесены) → `eyedim_ui/popup.py`;
+   - entry point split уже сделан (`eyedim_app.py` + тонкий `eyedim.pyw`);
+   - popup UI → `eyedim_ui/popup.py`;
    - color picker → `eyedim_ui/color_picker.py`;
-   - panel test → `eyedim_ui/panel_test.py`;
-   - `eyedim_app.py` с `main()`, `eyedim.pyw` — тонкий entry point;
-   - после этого импорт app не должен запускать Tk/трей.
+   - panel test → `eyedim_ui/panel_test.py`.
 3. **Stage 5**: убрать legacy-алиасы/обёртки, финальный README/CI/чек-лист;
    push/tag — по запросу.
 
 ## Проверки/артефакты
 
-- Финальная проверка раунда 25 (2026-12-04 03:20 MSK): **261/261 OK**,
-  яркость 16/16, гамма нейтральна, процессов Eyedim нет, рабочее дерево
-  чистое кроме untracked `test/`.
-- `python -m unittest discover -s tests -p "test_*.py"` → 261 OK.
+- Финальная проверка: **263/263 OK**, яркость 16/16, гамма нейтральна,
+  процессов Eyedim нет, рабочее дерево чистое кроме untracked `test/`.
+- `python -m unittest discover -s tests -p "test_*.py"` → 263 OK.
 - `python -m py_compile` всех `eyedim_*.py` + `eyedim_ui/*.py` → OK.
 - PyInstaller `--onedir` + exe smoke 2026-12-04 03:18.
 - Документация: `docs/architecture/monitor-state-refactor.md`,

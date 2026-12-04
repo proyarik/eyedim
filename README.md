@@ -46,11 +46,13 @@ python eyedim.pyw
 
 The app starts in the system tray. Left-click the tray icon to open the settings popup, or hover over it and scroll the mouse wheel to adjust brightness.
 
-> The app modules next to `eyedim.pyw` (`eyedim_core.py`, `eyedim_monitors.py`,
-> `eyedim_refresh.py`, `eyedim_state.py`, `eyedim_settings.py`,
-> `eyedim_gamma.py`, `eyedim_brightness.py`, `eyedim_winapi.py`) must remain in
-> the same folder when running from source. They contain the pure helpers and
-> injected hardware adapters; PyInstaller bundles them automatically.
+> The app modules next to `eyedim.pyw` (`eyedim_app.py`, `eyedim_core.py`,
+> `eyedim_monitors.py`, `eyedim_refresh.py`, `eyedim_state.py`,
+> `eyedim_settings.py`, `eyedim_gamma.py`, `eyedim_brightness.py`,
+> `eyedim_winapi.py`, `eyedim_dimming.py`, `eyedim_tray.py`, `eyedim_ui/`)
+> must remain in the same folder when running from source. `eyedim.pyw` is a
+> thin entry point that calls `eyedim_app.main()`; importing `eyedim_app` does
+> not start Tk or the tray. PyInstaller bundles the modules automatically.
 
 ## Architecture
 
@@ -81,8 +83,8 @@ steps, `docs/architecture/REFACTOR-STATUS.md` for the current checkpoint, and
 python -m unittest discover -s tests -p "test_*.py" -v
 ```
 
-The suite currently has 261 tests (pure state/refresh/enumerate/settings/
-gamma/brightness/winapi/dimming/UI/tray helpers plus fakes). On Windows you can also run
+The suite currently has 263 tests (pure state/refresh/enumerate/settings/
+gamma/brightness/winapi/dimming/UI/tray helpers plus entry-point smoke tests and fakes). On Windows you can also run
 `tests\run-tests.ps1`; CI runs the same commands on `windows-latest`.
 
 ## Building a standalone .exe
@@ -92,7 +94,7 @@ pip install pyinstaller
 py -3.13 -m PyInstaller --noconsole --onefile --icon "icon.ico" --add-data "assets;assets" --add-data "icon.ico;." --upx-dir=. --upx-exclude=vcruntime140.dll eyedim.pyw
 ```
 
-> The `assets/` folder, `icon.ico` and all `eyedim_*.py` modules must remain next to `eyedim.pyw` when running from source; the build flags bundle the assets and icon into the `.exe`, and PyInstaller picks up the modules automatically.
+> The `assets/` folder, `icon.ico` and all `eyedim_*.py` modules must remain next to `eyedim.pyw` when running from source; the build flags bundle the assets and icon into the `.exe`, and PyInstaller picks up the modules automatically. `eyedim.pyw` remains the entry point.
 
 > **Note:** The build was tested with **Python 3.13** and **[UPX 5.2.1](https://github.com/upx/upx/releases/tag/v5.2.1)**.
 >
