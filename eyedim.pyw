@@ -139,6 +139,7 @@ from eyedim_ui.colors import (
     rgb_to_hsv as _rgb_to_hsv,
     sanitize_history,
 )
+from eyedim_tray import build_tray_icon
 from eyedim_ui.about import (
     center_geometry,
     fit_about_size,
@@ -4461,22 +4462,23 @@ def stop_wheel_control():
 _ensure_writable_temp()
 _tray_debug(f"start argv={sys.argv!r}")
 
-tray_icon_ref = pystray.Icon(
-    "Eyedim",
-    create_text_icon(state.selection().brightness),
-    f"Eyedim - Brightness: {state.selection().brightness}%",
-    pystray.Menu(
-        pystray.MenuItem(lambda item: t("menu_settings"), show_popup, default=True),
-        pystray.MenuItem(lambda item: t("menu_panel_test"), show_panel_test),
-        pystray.MenuItem(lambda item: t("menu_about"), show_about),
-        pystray.MenuItem(lambda item: t("menu_autostart"), toggle_autostart,
-                         checked=lambda item: is_autostart_enabled()),
-        pystray.MenuItem(lambda item: t("menu_lang"), toggle_language),
-        pystray.MenuItem(lambda item: t("menu_theme_dark" if THEME == "light" else "menu_theme_light"), toggle_theme),
-        pystray.MenuItem(lambda item: t("menu_reset_dim"), reset_dim_action),
-        pystray.Menu.SEPARATOR,
-        pystray.MenuItem(lambda item: t("menu_exit"), quit_app)
-    )
+tray_icon_ref = build_tray_icon(
+    pystray,
+    icon_image=create_text_icon(state.selection().brightness),
+    title=f"Eyedim - Brightness: {state.selection().brightness}%",
+    translate=t,
+    theme=lambda: THEME,
+    actions={
+        "settings": show_popup,
+        "panel_test": show_panel_test,
+        "about": show_about,
+        "autostart": toggle_autostart,
+        "autostart_checked": is_autostart_enabled,
+        "language": toggle_language,
+        "theme": toggle_theme,
+        "reset_dim": reset_dim_action,
+        "quit": quit_app,
+    },
 )
 
 tray_icon_ref.default_action = show_popup
