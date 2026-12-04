@@ -55,11 +55,12 @@
 | `0407caa` | 4v: canvas draw helpers |
 | `af37c07` | 4w: panel monitor ordering |
 | `17709cc` | 4x: eyedropper pixel read |
+| `624b64a` | 4y: eyedropper poll state machine |
 
 Проверки на момент чекпоинта:
 
 - `python -m py_compile` всех модулей — OK.
-- `python -m unittest discover -s tests -p "test_*.py"` — **301/301 OK**.
+- `python -m unittest discover -s tests -p "test_*.py"` — **308/308 OK**.
 - `py_compile` всех модулей и `eyedim_ui/*.py` — OK.
 - PyInstaller `--onedir` собран; exe стартует, трей виден (smoke 2026-12-04 03:18).
 - PyInstaller `--onedir` собирается, все `eyedim_*` модули в архиве.
