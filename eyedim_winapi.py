@@ -67,6 +67,26 @@ class Win32GammaApi:
         self._win32gui.DeleteDC(hdc)
 
 
+def sample_cursor_rgb(user32, gdi32):
+    """Return the RGB color under the cursor, or None."""
+    if user32 is None or gdi32 is None:
+        return None
+    pt = wintypes.POINT()
+    if not user32.GetCursorPos(ctypes.byref(pt)):
+        return None
+    hdc = user32.GetDC(None)
+    if not hdc:
+        return None
+    try:
+        colorref = gdi32.GetPixel(hdc, pt.x, pt.y)
+        if colorref == 0xFFFFFFFF:
+            return None
+        return (colorref & 0xFF, (colorref >> 8) & 0xFF,
+                (colorref >> 16) & 0xFF)
+    finally:
+        user32.ReleaseDC(None, hdc)
+
+
 def dim_root_hwnd(window, user32):
     try:
         child = window.winfo_id()

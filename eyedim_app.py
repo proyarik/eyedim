@@ -112,6 +112,7 @@ from eyedim_winapi import (
     dim_root_hwnd as _dim_root_hwnd_impl,
     init_dxva2,
     make_click_through as _make_click_through_impl,
+    sample_cursor_rgb,
 )
 from eyedim_monitors import (
     enumerate_monitor_dicts,
@@ -2098,23 +2099,7 @@ def draw_vector_eyedropper(canvas, x, y, color=DEFAULT_ACCENT):
         _render_eyedropper_photo)
 
 def _sample_cursor_rgb():
-    user32 = _user32
-    gdi32 = _gdi32
-    if user32 is None or gdi32 is None:
-        return None
-    pt = wintypes.POINT()
-    if not user32.GetCursorPos(ctypes.byref(pt)):
-        return None
-    hdc = user32.GetDC(None)
-    if not hdc:
-        return None
-    try:
-        colorref = gdi32.GetPixel(hdc, pt.x, pt.y)
-        if colorref == 0xFFFFFFFF:
-            return None
-        return (colorref & 0xFF, (colorref >> 8) & 0xFF, (colorref >> 16) & 0xFF)
-    finally:
-        user32.ReleaseDC(None, hdc)
+    return sample_cursor_rgb(_user32, _gdi32)
 
 def close_color_picker():
     global color_picker_window, _picking_color, _color_focus_job

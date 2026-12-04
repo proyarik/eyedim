@@ -15,6 +15,7 @@ from eyedim_winapi import (  # noqa: E402
     dim_root_hwnd,
     init_dxva2,
     make_click_through,
+    sample_cursor_rgb,
 )
 
 
@@ -186,6 +187,57 @@ class TestDimWindowHelpers(unittest.TestCase):
         user32 = FakeUser32()
         make_click_through(0, user32)
         self.assertEqual(user32.positions, [])
+
+
+class FakeUser32Sample:
+    def __init__(self, cursor_ok=True, hdc=123):
+        self.cursor_ok = cursor_ok
+        self.hdc = hdc
+        self.released = []
+
+    def GetCursorPos(self, _ref):
+        return self.cursor_ok
+
+    def GetDC(self, _hwnd):
+        return self.hdc
+
+    def ReleaseDC(self, hwnd, hdc):
+        self.released.append((hwnd, hdc))
+        return 1
+
+
+class FakeGdi32Sample:
+    def __init__(self, pixel=0x00112233):
+        self.pixel = pixel
+        self.args = []
+
+    def GetPixel(self, hdc, x, y):
+        self.args.append((hdc, x, y))
+        return self.pixel
+
+
+class TestSampleCursorRgb(unittest.TestCase):
+    def test_none_apis(self):
+        self.assertIsNone(sample_cursor_rgb(None, None))
+
+    def test_cursor_failure(self):
+        self.assertIsNone(sample_cursor_rgb(
+            FakeUser32Sample(cursor_ok=False), FakeGdi32Sample()))
+
+    def test_no_dc(self):
+        self.assertIsNone(sample_cursor_rgb(
+            FakeUser32Sample(hdc=0), FakeGdi32Sample()))
+
+    def test_pixel_failure(self):
+        self.assertIsNone(sample_cursor_rgb(
+            FakeUser32Sample(), FakeGdi32Sample(0xFFFFFFFF)))
+
+    def test_rgb_and_release(self):
+        user32 = FakeUser32Sample()
+        gdi32 = FakeGdi32Sample(0x00112233)
+        self.assertEqual(sample_cursor_rgb(user32, gdi32), (0x33, 0x22, 0x11))
+        self.assertEqual(user32.released, [(None, 123)])
+        self.assertEqual(gdi32.args, [(123, 0, 0)])
 
 
 if __name__ == "__main__":
