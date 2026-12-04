@@ -60,11 +60,12 @@
 | `987e7d5` | 4aa: popup window module |
 | `884da43` | 4ab: popup close lifecycle |
 | `f3e8782` | 4ac: popup watch/mouse helpers |
+| `c64633d` | 4ad: popup mini-map/key |
 
 Проверки на момент чекпоинта:
 
 - `python -m py_compile` всех модулей — OK.
-- `python -m unittest discover -s tests -p "test_*.py"` — **320/320 OK**.
+- `python -m unittest discover -s tests -p "test_*.py"` — **325/325 OK**.
 - `py_compile` всех модулей и `eyedim_ui/*.py` — OK.
 - PyInstaller `--onedir` собран; exe стартует, трей виден (smoke 2026-12-04 03:18).
 - PyInstaller `--onedir` собирается, все `eyedim_*` модули в архиве.
