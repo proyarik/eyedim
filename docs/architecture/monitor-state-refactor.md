@@ -12,7 +12,7 @@
 `tests/test_gamma.py`, `tests/test_brightness.py`, `tests/test_winapi.py`,
 `tests/test_dimming.py`, `tests/test_ui_colors.py`,
 `tests/test_ui_labels.py`, `tests/test_ui_fonts.py`,
-`tests/test_ui_images.py`, `tests/test_winapi.py`; всего 256 тестов.
+`tests/test_ui_images.py`, `tests/test_winapi.py`; всего 261 тест.
 Этап 4 и остаток 3/5 — план.
 Основание: замечания 3.1–3.2 из `test/Eyedim_замечания_chatgpt_2.txt` и текущая практика
 поддержки `eyedim.pyw` (5 200 строк, один файл; на момент начала было 27 unit-тестов
@@ -634,7 +634,7 @@ Definition of done для каждого этапа:
    python -m py_compile eyedim.pyw eyedim_core.py eyedim_monitors.py eyedim_refresh.py
    python -m unittest discover -s tests -p "test_*.py" -v
    ```
-   Всего на момент этапа 1 — 86 тестов (с этапами 2a-ii/2e/2f/3/4a–4n — 256).
+   Всего на момент этапа 1 — 86 тестов (с этапами 2a-ii/2e/2f/3/4a–4n — 261).
 6. Live-проба: копия приложения с таймером `refresh_monitors()` на двух мониторах —
    refresh завершился без исключений, `original_brightness` перечитан (16/16),
    приложение корректно вышло.
@@ -705,6 +705,7 @@ hex/rgb/hsv-конверсии и spectrum-изображения без Tk; app
 4m: `eyedim_ui/about_dialog.AboutDialog` — about UI moved out of app.
 4n: `eyedim_ui/images.tinted_icon` — tinted RGBA asset rendering.
 3o: `eyedim_winapi.init_dxva2`/`PHYSICAL_MONITOR`/`VCP_BRIGHTNESS` moved.
+3p: `dim_root_hwnd`/`make_click_through` moved to `eyedim_winapi`.
 
 Проверка: 20 000 случайных конфигов/мониторов/current brightness (включая
 невалидные компоненты `values`) — проекция `AppState` совпала со старой
@@ -716,5 +717,4 @@ hex/rgb/hsv-конверсии и spectrum-изображения без Tk; app
 `tests/test_brightness.py` — 20, `tests/test_ui_colors.py` — 8,
 `tests/test_ui_layout.py` — 7, `tests/test_ui_slider.py` — 8, `tests/test_ui_labels.py` — 6,
 `tests/test_ui_layout.py` — 13, `tests/test_ui_fonts.py` — 4,
-`tests/test_ui_about.py` — 7, `tests/test_ui_images.py` — 5, `tests/test_ui_widgets.py` — 3, `tests/test_tray.py` — 3, `tests/test_ui_images.py` — 8, `tests/test_winapi.py` — 8.
-Всего 256 тестов.
+`tests/test_ui_about.py` — 7, `tests/test_ui_images.py` — 5, `tests/test_ui_widgets.py` — 3, `tests/test_tray.py` — 3, `tests/test_ui_images.py` — 8, `tests/test_winapi.py` — 13. Всего 261 тест.

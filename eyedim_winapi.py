@@ -65,3 +65,39 @@ class Win32GammaApi:
 
     def delete_dc(self, hdc):
         self._win32gui.DeleteDC(hdc)
+
+
+def dim_root_hwnd(window, user32):
+    try:
+        child = window.winfo_id()
+        user32.GetAncestor.restype = wintypes.HWND
+        user32.GetAncestor.argtypes = [wintypes.HWND, ctypes.c_uint]
+        root = user32.GetAncestor(child, 2)  # GA_ROOT
+        return root or child
+    except Exception:
+        return None
+
+
+def make_click_through(hwnd, user32, get_long=None, set_long=None,
+                       hwnd_top=0):
+    if not hwnd:
+        return
+    try:
+        gwl_exstyle = -20
+        ws_ex_layered = 0x00080000
+        ws_ex_transparent = 0x00000020
+        ws_ex_toolwindow = 0x00000080
+        ws_ex_noactivate = 0x08000000
+        hwnd_value = wintypes.HWND(int(hwnd))
+        get_long = get_long or user32.GetWindowLongW
+        set_long = set_long or user32.SetWindowLongW
+        ex = get_long(hwnd_value, gwl_exstyle)
+        set_long(
+            hwnd_value, gwl_exstyle,
+            ex | ws_ex_layered | ws_ex_transparent |
+            ws_ex_toolwindow | ws_ex_noactivate)
+        user32.SetWindowPos(
+            hwnd_value, hwnd_top, 0, 0, 0, 0,
+            0x0002 | 0x0001 | 0x0004 | 0x0020 | 0x0010)
+    except Exception:
+        pass

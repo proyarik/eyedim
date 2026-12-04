@@ -109,7 +109,9 @@ from eyedim_winapi import (
     PHYSICAL_MONITOR as _PHYSICAL_MONITOR,
     VCP_BRIGHTNESS,
     Win32GammaApi,
+    dim_root_hwnd as _dim_root_hwnd_impl,
     init_dxva2,
+    make_click_through as _make_click_through_impl,
 )
 from eyedim_monitors import (
     enumerate_monitor_dicts,
@@ -3297,39 +3299,14 @@ def _set_target(new_target):
     schedule_save()
 
 def _dim_root_hwnd(w):
-    try:
-        child = w.winfo_id()
-        u = _user32
-        u.GetAncestor.restype = wintypes.HWND
-        u.GetAncestor.argtypes = [wintypes.HWND, ctypes.c_uint]
-        root = u.GetAncestor(child, 2)  # GA_ROOT
-        return root or child
-    except Exception:
-        return None
+    return _dim_root_hwnd_impl(w, _user32)
 
 def _make_click_through(hwnd):
-    if not hwnd:
-        return
-    try:
-        u = _user32
-        GWL_EXSTYLE = -20
-        WS_EX_LAYERED = 0x00080000
-        WS_EX_TRANSPARENT = 0x00000020
-        WS_EX_TOOLWINDOW = 0x00000080
-        WS_EX_NOACTIVATE = 0x08000000
-        hwnd_value = wintypes.HWND(int(hwnd))
-        get_long = _GetWindowLong or u.GetWindowLongW
-        set_long = _SetWindowLong or u.SetWindowLongW
-        ex = get_long(hwnd_value, GWL_EXSTYLE)
-        set_long(
-            hwnd_value, GWL_EXSTYLE,
-            ex | WS_EX_LAYERED | WS_EX_TRANSPARENT |
-            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
-        u.SetWindowPos(
-            hwnd_value, HWND_TOP, 0, 0, 0, 0,
-            0x0002 | 0x0001 | 0x0004 | 0x0020 | 0x0010)
-    except Exception:
-        pass
+    return _make_click_through_impl(
+        hwnd, _user32,
+        _GetWindowLong or _user32.GetWindowLongW,
+        _SetWindowLong or _user32.SetWindowLongW,
+        HWND_TOP)
 
 def _create_dim_window(m):
     w = tk.Toplevel(root_window)

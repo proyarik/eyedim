@@ -12,7 +12,9 @@ from eyedim_winapi import (  # noqa: E402
     PHYSICAL_MONITOR,
     VCP_BRIGHTNESS,
     Win32GammaApi,
+    dim_root_hwnd,
     init_dxva2,
+    make_click_through,
 )
 
 
@@ -120,6 +122,70 @@ class TestDxva2Init(unittest.TestCase):
         logged = []
         init_dxva2(Broken(), logged.append)
         self.assertTrue(logged)
+
+
+class FakeWindow:
+    def __init__(self, value=5):
+        self.value = value
+
+    def winfo_id(self):
+        return self.value
+
+
+class FakeAncestor:
+    def __init__(self, root):
+        self.root = root
+
+    def __call__(self, child, flag):
+        return self.root
+
+
+class FakeUser32:
+    def __init__(self, root=77):
+        self.root = root
+        self.GetAncestor = FakeAncestor(root)
+        self.positions = []
+
+    def SetWindowPos(self, hwnd, top, x, y, cx, cy, flags):
+        self.positions.append((hwnd, top, x, y, cx, cy, flags))
+
+
+class TestDimWindowHelpers(unittest.TestCase):
+    def test_root_hwnd_returns_root(self):
+        self.assertEqual(dim_root_hwnd(FakeWindow(), FakeUser32(77)), 77)
+
+    def test_root_hwnd_falls_back_to_child(self):
+        self.assertEqual(dim_root_hwnd(FakeWindow(5), FakeUser32(0)), 5)
+
+    def test_root_hwnd_error_returns_none(self):
+        class Broken:
+            def winfo_id(self):
+                raise RuntimeError("no tk")
+
+        self.assertIsNone(dim_root_hwnd(Broken(), FakeUser32()))
+
+    def test_make_click_through_sets_ex_style(self):
+        user32 = FakeUser32()
+        calls = {}
+        result = {}
+
+        def get_long(hwnd, index):
+            calls["get"] = (hwnd, index)
+            return 0x1
+
+        def set_long(hwnd, index, value):
+            calls["set"] = (hwnd, index, value)
+
+        make_click_through(9, user32, get_long, set_long, hwnd_top=1)
+        self.assertEqual(calls["get"][1], -20)
+        self.assertTrue(calls["set"][2] & 0x00080000)
+        self.assertTrue(calls["set"][2] & 0x00000020)
+        self.assertEqual(user32.positions[0][1], 1)
+
+    def test_make_click_through_none_hwnd_is_noop(self):
+        user32 = FakeUser32()
+        make_click_through(0, user32)
+        self.assertEqual(user32.positions, [])
 
 
 if __name__ == "__main__":
