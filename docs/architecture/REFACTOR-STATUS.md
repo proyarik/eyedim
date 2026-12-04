@@ -35,11 +35,12 @@
 | `b048264` | 4f: popup placement geometry |
 | `a394349` | 4g: UI font helper |
 | `7540db3` | 4h: About geometry |
+| `43d2836` | 4i: UI photo cache |
 
 Проверки на момент чекпоинта:
 
 - `python -m py_compile` всех модулей — OK.
-- `python -m unittest discover -s tests -p "test_*.py"` — **228/228 OK**.
+- `python -m unittest discover -s tests -p "test_*.py"` — **233/233 OK**.
 - PyInstaller `--onedir` собирается, все `eyedim_*` модули в архиве.
 - Live smoke на двух iiyama: старт, popup/tray, set brightness/night/dim, target, refresh,
   offline-монитор, save; после quit яркость 16/16, гамма нейтральна.
