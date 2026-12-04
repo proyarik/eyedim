@@ -61,11 +61,12 @@
 | `884da43` | 4ab: popup close lifecycle |
 | `f3e8782` | 4ac: popup watch/mouse helpers |
 | `c64633d` | 4ad: popup mini-map/key |
+| `6417c59` | 3q: display watcher module |
 
 Проверки на момент чекпоинта:
 
 - `python -m py_compile` всех модулей — OK.
-- `python -m unittest discover -s tests -p "test_*.py"` — **325/325 OK**.
+- `python -m unittest discover -s tests -p "test_*.py"` — **333/333 OK**.
 - `py_compile` всех модулей и `eyedim_ui/*.py` — OK.
 - PyInstaller `--onedir` собран; exe стартует, трей виден (smoke 2026-12-04 03:18).
 - PyInstaller `--onedir` собирается, все `eyedim_*` модули в архиве.
@@ -84,13 +85,11 @@
 
 ## Что осталось
 
-1. **3 (остаток)**: перенести остальные ctypes/pywin32/DXVA2-обвязки из
-   `eyedim_app.py` в `eyedim_winapi.py` (гамма-адаптер, DXVA2 init и dim
-   helpers уже там).
-2. **4. UI/tray/app**: popup window/close, color picker, panel test, entry
-   уже сделаны; остались popup watch/mouse/mini-map helpers и финальная уборка.
-3. **5. Уборка**: `monitor_values` уже live-view; остались legacy-обёртки/алиасы,
-   если получится убрать; README/CI уже обновлены.
+1. **3**: display watcher вынесен в `eyedim_watcher.py`; остальные
+   ctypes/pywin32-обвязки — по мере необходимости.
+2. **4. UI/tray/app**: popup, color picker, panel test, entry сделаны;
+   осталась финальная уборка.
+3. **5. Уборка**: убрать legacy-обёртки/алиасы; README/CI обновлены.
 
 ## Известные nits
 

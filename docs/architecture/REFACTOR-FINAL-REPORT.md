@@ -8,7 +8,7 @@ tray-меню, panel test, слайдер, цвета/изображения, la
 color-picker helpers. Полный UI-split (popup и color picker как окна) и
 остаток stage 5 остаются.
 
-Состояние на чекпоинте: **325/325 unittest OK**, `py_compile` всех модулей,
+Состояние на чекпоинте: **333/333 unittest OK**, `py_compile` всех модулей,
 PyInstaller `--onedir` собирается, exe стартует и показывает трей; после
 проверок яркость 16/16, гамма нейтральна, процессов Eyedim нет.
 `eyedim.pyw` — тонкий entry point, `import eyedim_app` не поднимает Tk/трей.
@@ -27,6 +27,7 @@ PyInstaller `--onedir` собирается, exe стартует и показ�
 | `eyedim_winapi.py` | gamma adapter, DXVA2 init, dim-window helpers |
 | `eyedim_dimming.py` | `DimController` |
 | `eyedim_tray.py` | tray menu construction |
+| `eyedim_watcher.py` | display/power/session watcher |
 | `eyedim_app.py` | composition root, `main()`, watcher/quit |
 | `eyedim_ui/` | colors, layout, slider, labels, fonts, about geometry/dialog, images, scale, widgets |
 
@@ -41,18 +42,16 @@ display watcher и запуском Tk/трея.
 - `save_config` сериализует state (`to_config`) с orphan-ключами.
 - Brightness worker/VCP writer/gamma/restore/dim controller/tray menu/About
   вынесены без изменения поведения; каждый подэтап проверен reviewer’ом.
-- 325 тестов: state/refresh/monitors/settings/gamma/brightness/winapi/dimming/
-  UI-color/layout/slider/labels/fonts/about/images/scale/widgets/tray/entry/
-  color-picker/dialog/popup/panel-pattern/panel-controller helpers.
+- 333 теста: state/refresh/monitors/settings/gamma/brightness/winapi/dimming/
+  watcher/UI-color/layout/slider/labels/fonts/about/images/scale/widgets/tray/
+  entry/color-picker/dialog/popup/panel helpers.
 
 ## Что осталось (следующая сессия)
 
-1. **Stage 3 остаток**: display watcher и остальные ctypes-обвязки из
-   `eyedim.pyw` → `eyedim_winapi.py`; app-level тесты/harness.
-2. **Stage 4**:
-   - entry point, panel test, color picker, popup (window/close/watch/
-     mini-map/key) уже сделаны;
-   - display watcher и финальная уборка.
+1. **Stage 3**: display watcher вынесен в `eyedim_watcher.py`; остальные
+   ctypes-обвязки — по необходимости.
+2. **Stage 4**: entry point, panel test, color picker, popup и watcher
+   сделаны; осталась финальная уборка.
 3. **Stage 5**: убрать legacy-алиасы/обёртки, финальный README/CI/чек-лист;
    push/tag — по запросу.
 
