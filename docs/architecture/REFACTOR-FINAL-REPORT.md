@@ -59,11 +59,11 @@ PyInstaller `--onedir` собирается, exe стартует и показ�
 
 ## Проверки/артефакты
 
-- Финальная проверка: **263/263 OK**, яркость 16/16, гамма нейтральна,
+- Финальная проверка: **274/274 OK**, яркость 16/16, гамма нейтральна,
   процессов Eyedim нет, рабочее дерево чистое кроме untracked `test/`.
-- `python -m unittest discover -s tests -p "test_*.py"` → 263 OK.
+- `python -m unittest discover -s tests -p "test_*.py"` → 274 OK.
 - `python -m py_compile` всех `eyedim_*.py` + `eyedim_ui/*.py` → OK.
-- PyInstaller `--onedir` + exe smoke 2026-12-04 03:18.
+- PyInstaller `--onedir` + exe smoke 2026-12-04 09:19.
 - Документация: `docs/architecture/monitor-state-refactor.md`,
   `docs/architecture/REFACTOR-STATUS.md`.
 - Git: рабочее дерево чистое, кроме untracked `test/`; push не делался.
