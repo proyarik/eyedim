@@ -166,6 +166,7 @@ from eyedim_ui.color_picker import (
     update_from_spectrum,
     update_lum_wheel,
 )
+from eyedim_ui.color_picker_dialog import ColorPickerDialog
 from eyedim_ui.fonts import ui_font as _ui_font
 from eyedim_ui.images import PhotoCache, tinted_icon
 from eyedim_ui.panel_patterns import (
@@ -662,8 +663,7 @@ _wts_notified = False
 _hotkey_registered = False
 mode_btn_redraw_ref = None
 palette_btn_redraw_ref = None
-color_picker_window = None
-_picking_color = False
+color_picker_dialog = None
 
 def save_config(clean_exit=False):
     if _exiting and not clean_exit:
@@ -707,8 +707,6 @@ _popup_watch_job = None
 _mouse_watch_job = None
 _mouse_watch_armed = False
 _mouse_was_down = False
-_color_focus_job = None
-_color_opened_at = 0.0
 _popup_opened_at = 0.0
 _last_popup_close_at = 0.0
 panel_controller = None
@@ -965,7 +963,8 @@ def rebuild_open_windows():
     global _last_popup_close_at
     popup_was_open = (popup_window is not None) or _has_orphan_popup()
     about_was_open = about_dialog is not None and about_dialog.is_open()
-    picker_was_open = color_picker_window is not None
+    picker_was_open = (color_picker_dialog is not None
+                       and color_picker_dialog.is_open())
 
     close_color_picker()
     close_popup()
@@ -980,7 +979,7 @@ def rebuild_open_windows():
         _last_popup_close_at = 0.0
         _show_popup_ui()
     if picker_was_open:
-        _show_color_picker_ui()
+        color_picker_dialog.open()
 
 _tray_last_icon_key = None
 _tray_last_title = None
@@ -2103,26 +2102,8 @@ def _sample_cursor_rgb():
     return sample_cursor_rgb(_user32, _gdi32)
 
 def close_color_picker():
-    global color_picker_window, _picking_color, _color_focus_job
-    if _color_focus_job is not None:
-        try:
-            root_window.after_cancel(_color_focus_job)
-        except Exception:
-            pass
-        _color_focus_job = None
-    _picking_color = False
-    _set_dim_suppressed(False)
-    win = color_picker_window
-    color_picker_window = None
-    if win:
-        try:
-            win.attributes("-alpha", 1.0)
-        except Exception:
-            pass
-        try:
-            win.destroy()
-        except Exception:
-            pass
+    if color_picker_dialog is not None:
+        color_picker_dialog.close()
 
 def _cancel_popup_autoclose():
     global _popup_close_job
@@ -2138,7 +2119,9 @@ def _popup_autoclose_check():
     _popup_close_job = None
     if popup_window is None:
         return
-    if _picking_color or color_picker_window is not None:
+    if (color_picker_dialog is not None
+            and (color_picker_dialog.picking
+                 or color_picker_dialog.is_open())):
         return
     if time.monotonic() - _popup_opened_at < 0.5:
         _popup_close_job = root_window.after(120, _popup_autoclose_check)
@@ -2164,7 +2147,7 @@ def _popup_watch_check():
     _popup_watch_job = None
     if popup_window is None:
         return
-    if color_picker_window is not None:
+    if color_picker_dialog is not None and color_picker_dialog.is_open():
         _popup_watch_job = root_window.after(180, _popup_watch_check)
         return
     if time.monotonic() - _popup_opened_at < 0.5:
@@ -2224,14 +2207,17 @@ def _mouse_watch_check():
             _user32.GetCursorPos(ctypes.byref(pt))
             hwnd = _user32.WindowFromPoint(pt)
             popup_hwnd = _dim_root_hwnd(popup_window) or popup_window.winfo_id()
-            if color_picker_window is not None:
+            if color_picker_dialog is not None and color_picker_dialog.is_open():
                 # The click that opened the Color window is still inside the
                 # popup; ignore that initiating click (and short follow-ups).
-                if time.monotonic() - _color_opened_at < 0.35:
+                if (color_picker_dialog is not None
+                        and time.monotonic()
+                        - color_picker_dialog.opened_at < 0.35):
                     _mouse_was_down = down
                     _mouse_watch_job = root_window.after(70, _mouse_watch_check)
                     return
-                color_hwnd = _dim_root_hwnd(color_picker_window) or color_picker_window.winfo_id()
+                color_hwnd = (_dim_root_hwnd(color_picker_dialog.window)
+                              or color_picker_dialog.window.winfo_id())
                 if _hwnd_inside(hwnd, color_hwnd):
                     _mouse_was_down = down
                     _mouse_watch_job = root_window.after(70, _mouse_watch_check)
@@ -2344,503 +2330,8 @@ def close_about():
         about_dialog.close()
 
 def open_color_picker():
-    ui_call(_show_color_picker_ui)
-
-def _show_color_picker_ui():
-    global color_picker_window, _picking_color, _color_opened_at
-    if color_picker_window is not None:
-        try:
-            color_picker_window.focus_force()
-            return
-        except Exception:
-            color_picker_window = None
-
-    _picking_color = True
-    prev_accent = accent_color
-    state = initial_color_state(accent_color)
-    scale = _ui_scale()
-    layout = picker_layout(scale)
-    spec_w = layout["spec_w"]
-    spec_h = layout["spec_h"]
-    lum_w = layout["lum_w"]
-    swatch_sz = layout["swatch_sz"]
-    ctrl_h = layout["ctrl_h"]
-
-    root_window.update_idletasks()
-    win = tk.Toplevel(root_window)
-    color_picker_window = win
-    win.withdraw()
-    win.title(t("color_dialog_title"))
-    try:
-        win.iconbitmap(_resource_path("icon.ico"))
-    except Exception:
-        pass
-    win.minsize(int(310 * scale), 1)
-    win.attributes("-topmost", True)
-    win.resizable(False, False)
-    win.configure(bg=PANEL_BG)
-
-    win.update_idletasks()
-    try:
-        hwnd = _user32.GetParent(win.winfo_id())
-        if not hwnd:
-            hwnd = win.winfo_id()
-        _dwmapi.DwmSetWindowAttribute(
-            hwnd, DWMWA_WINDOW_CORNER_PREFERENCE,
-            ctypes.byref(ctypes.c_int(2)), ctypes.sizeof(ctypes.c_int))
-        _apply_dark_titlebar(hwnd)
-    except Exception:
-        pass
-
-    outer = tk.Frame(win, padx=int(12 * scale), pady=int(12 * scale), bg=PANEL_BG)
-    outer.pack(fill=tk.BOTH, expand=True)
-
-    top_row = tk.Frame(outer, bg=PANEL_BG)
-    top_row.pack(anchor="w")
-
-    spec_canvas = tk.Canvas(top_row, width=spec_w, height=spec_h,
-                           highlightthickness=1, highlightbackground=BORDER_COLOR,
-                           bg=PANEL_BG, cursor="crosshair")
-    spec_canvas.pack(side=tk.LEFT)
-
-    lum_canvas = tk.Canvas(top_row, width=lum_w, height=spec_h,
-                          highlightthickness=1, highlightbackground=BORDER_COLOR,
-                          bg=PANEL_BG, cursor="hand2")
-    lum_canvas.pack(side=tk.LEFT, padx=(int(8 * scale), 0))
-
-    from PIL import ImageTk
-    imgs = {"spec": None, "spec_key": None, "lum": None, "lum_key": None}
-
-    def current_hex():
-        return state_hex(state)
-
-    def render_spectrum():
-        lum_q = int(round(state["lum"] * 100))
-        k = (spec_w, spec_h, lum_q)
-        if imgs["spec_key"] != k or imgs["spec"] is None:
-            pil_s = _build_excel_spectrum_image(spec_w, spec_h, state["lum"])
-            imgs["spec"] = ImageTk.PhotoImage(pil_s, master=spec_canvas)
-            imgs["spec_key"] = k
-        spec_canvas.delete("all")
-        spec_canvas.create_image(0, 0, image=imgs["spec"], anchor="nw")
-
-        cx = (state["hue"] % 360.0) / 359.0 * (spec_w - 1)
-        t_y = ((1.0 - state["sat"]) / 0.92) ** (1.0 / 1.25)
-        cy = max(0.0, min(float(spec_h - 1), t_y * (spec_h - 1)))
-        spec_canvas.create_line(cx - 7, cy, cx - 2, cy, fill="#ffffff", width=2)
-        spec_canvas.create_line(cx + 2, cy, cx + 7, cy, fill="#ffffff", width=2)
-        spec_canvas.create_line(cx, cy - 7, cx, cy - 2, fill="#ffffff", width=2)
-        spec_canvas.create_line(cx, cy + 2, cx, cy + 7, fill="#ffffff", width=2)
-        spec_canvas.create_line(cx - 6, cy, cx - 2, cy, fill="#111111", width=1)
-        spec_canvas.create_line(cx + 2, cy, cx + 6, cy, fill="#111111", width=1)
-        spec_canvas.create_line(cx, cy - 6, cx, cy - 2, fill="#111111", width=1)
-        spec_canvas.create_line(cx, cy + 2, cx, cy + 6, fill="#111111", width=1)
-
-    def render_lum():
-        lk = (lum_w, spec_h, int(round(state["hue"])) % 360, int(round(state["sat"] * 100)))
-        if imgs["lum_key"] != lk or imgs["lum"] is None:
-            pil_l = _build_lum_bar_image(lum_w, spec_h, state["hue"], state["sat"])
-            imgs["lum"] = ImageTk.PhotoImage(pil_l, master=lum_canvas)
-            imgs["lum_key"] = lk
-        lum_canvas.delete("all")
-        lum_canvas.create_image(0, 0, image=imgs["lum"], anchor="nw")
-        ly = (1.0 - state["lum"]) / 0.88 * (spec_h - 1)
-        ly = max(1.0, min(float(spec_h - 2), ly))
-        lum_canvas.create_rectangle(0, ly - 2, lum_w - 1, ly + 2,
-                                    outline="#18181b", fill="#ffffff", width=1)
-
-    def apply_hsv_from_hex_local(norm_hex):
-        apply_hsv_from_hex(state, norm_hex)
-        render_lum()
-        render_spectrum()
-
-    def on_spec_event(event):
-        update_from_spectrum(state, event.x, event.y, spec_w, spec_h)
-        render_spectrum()
-        render_lum()
-        update_live_preview(current_hex())
-
-    def on_lum_event(event):
-        update_from_lum(state, event.y, spec_h)
-        render_lum()
-        render_spectrum()
-        update_live_preview(current_hex())
-
-    def on_lum_wheel(event):
-        update_lum_wheel(
-            state, getattr(event, "delta", 0), getattr(event, "num", 0))
-        render_lum()
-        render_spectrum()
-        update_live_preview(current_hex())
-
-    spec_canvas.bind("<Button-1>", on_spec_event)
-    spec_canvas.bind("<B1-Motion>", on_spec_event)
-    lum_canvas.bind("<Button-1>", on_lum_event)
-    lum_canvas.bind("<B1-Motion>", on_lum_event)
-    lum_canvas.bind("<MouseWheel>", on_lum_wheel)
-    lum_canvas.bind("<Button-4>", on_lum_wheel)
-    lum_canvas.bind("<Button-5>", on_lum_wheel)
-
-    bottom_section = tk.Frame(outer, bg=PANEL_BG)
-    bottom_section.pack(fill=tk.X, pady=(int(10 * scale), 0))
-
-    swatch_canvas = tk.Canvas(bottom_section, width=swatch_sz, height=swatch_sz,
-                              bg=PANEL_BG, highlightthickness=0)
-    swatch_canvas.pack(side=tk.LEFT, anchor="s")
-
-    right_col = tk.Frame(bottom_section, bg=PANEL_BG)
-    right_col.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(int(10 * scale), 0))
-
-    tk.Label(right_col, text=t("color_recent"), font=("Segoe UI", 8),
-             fg=MUTED_COLOR, bg=PANEL_BG).pack(anchor="w", pady=(0, int(4 * scale)))
-
-    history_frame = tk.Frame(right_col, bg=PANEL_BG)
-    history_frame.pack(anchor="w")
-
-    def select_history_color(col):
-        norm = _normalize_hex_color(col, DEFAULT_ACCENT)
-        apply_hsv_from_hex_local(norm)
-        update_live_preview(norm)
-
-    for col in color_history[:COLOR_HISTORY_MAX]:
-        sw = tk.Canvas(history_frame, width=int(21 * scale), height=int(21 * scale),
-                       bg=PANEL_BG, highlightthickness=0, cursor="hand2")
-        sw.pack(side=tk.LEFT, padx=(0, int(4 * scale)))
-        sw.create_rectangle(0, 0, int(20 * scale), int(20 * scale), fill=col,
-                            outline=TEXT_COLOR if col == state["hex"] else BORDER_COLOR, width=1)
-        sw.bind("<Button-1>", lambda e, c=col: select_history_color(c))
-
-    controls_row = tk.Frame(right_col, bg=PANEL_BG)
-    controls_row.pack(fill=tk.X, pady=(int(8 * scale), 0))
-
-    hex_var = tk.StringVar(value=state["hex"].upper())
-    _updating_hex_entry = False
-
-    def _set_entry_text(txt):
-        nonlocal _updating_hex_entry
-        _updating_hex_entry = True
-        try:
-            hex_var.set(txt)
-        finally:
-            _updating_hex_entry = False
-
-    def _paint_swatch(hex_col):
-        swatch_canvas.delete("all")
-        swatch_canvas.create_rectangle(0, 0, swatch_sz - 1, swatch_sz - 1,
-                                       fill=hex_col, outline=BORDER_COLOR, width=1)
-
-    def sync_from_hex_string(raw_text, apply_preview=True):
-        extracted = _extract_hex_code(raw_text)
-        if not extracted:
-            return False
-        apply_hsv_from_hex_local(extracted)
-        if apply_preview:
-            update_live_preview(extracted, sync_entry=False)
-        else:
-            state["hex"] = extracted
-            _paint_swatch(extracted)
-        return True
-
-    def on_hex_var_change(*args):
-        if _updating_hex_entry:
-            return
-        extracted = _extract_hex_code(hex_var.get())
-        if extracted:
-            sync_from_hex_string(extracted, apply_preview=True)
-
-    hex_var.trace_add("write", on_hex_var_change)
-
-    hex_border = tk.Frame(controls_row, bg=BORDER_COLOR, padx=1, pady=1,
-                          width=int(78 * scale), height=ctrl_h)
-    hex_border.pack(side=tk.LEFT)
-    hex_border.pack_propagate(False)
-
-    hex_entry = tk.Entry(
-        hex_border,
-        textvariable=hex_var,
-        font=("Segoe UI", 8),
-        fg=FIELD_FG,
-        bg=FIELD_BG,
-        readonlybackground=FIELD_BG,
-        relief="flat",
-        bd=0,
-        justify="center",
-        insertbackground=TEXT_COLOR,
-        highlightthickness=0,
-        exportselection=True,
-    )
-    hex_entry.pack(fill=tk.BOTH, expand=True)
-
-    def do_hex_copy(event=None):
-        try:
-            if hex_entry.selection_present():
-                txt = hex_entry.selection_get()
-            else:
-                txt = hex_var.get().strip() or state["hex"].upper()
-            win.clipboard_clear()
-            win.clipboard_append(txt)
-            win.update()
-        except Exception:
-            pass
-        return "break"
-
-    def do_hex_cut(event=None):
-        do_hex_copy()
-        try:
-            if hex_entry.selection_present():
-                hex_entry.delete(tk.SEL_FIRST, tk.SEL_LAST)
-            else:
-                _set_entry_text("")
-        except Exception:
-            pass
-        return "break"
-
-    def do_hex_paste(event=None):
-        hex_entry.focus_set()
-        try:
-            clip = win.clipboard_get()
-        except Exception:
-            return "break"
-        extracted = _extract_hex_code(clip)
-        if extracted:
-            _set_entry_text(extracted.upper())
-            hex_entry.icursor(tk.END)
-            sync_from_hex_string(extracted, apply_preview=True)
-        return "break"
-
-    def do_hex_select_all(event=None):
-        hex_entry.focus_set()
-        hex_entry.select_range(0, tk.END)
-        hex_entry.icursor(tk.END)
-        return "break"
-
-    def on_hex_ctrl_key(event):
-        kc = getattr(event, "keycode", 0)
-        if kc == 67:
-            return do_hex_copy(event)
-        elif kc == 86:
-            return do_hex_paste(event)
-        elif kc == 88:
-            return do_hex_cut(event)
-        elif kc == 65:
-            return do_hex_select_all(event)
-        return None
-
-    def on_hex_click(event=None):
-        hex_entry.focus_set()
-
-    def on_hex_enter(event=None):
-        extracted = _extract_hex_code(hex_var.get())
-        if extracted:
-            _set_entry_text(extracted.upper())
-            if sync_from_hex_string(extracted, apply_preview=True):
-                apply_and_close()
-        return "break"
-
-    def on_hex_focus_out(event=None):
-        extracted = _extract_hex_code(hex_var.get())
-        if extracted:
-            _set_entry_text(extracted.upper())
-            sync_from_hex_string(extracted, apply_preview=True)
-        else:
-            _set_entry_text(state["hex"].upper())
-
-    hex_menu = tk.Menu(hex_entry, tearoff=0)
-    hex_menu.add_command(label="Копировать" if LANG == "ru" else "Copy", command=do_hex_copy)
-    hex_menu.add_command(label="Вставить" if LANG == "ru" else "Paste", command=do_hex_paste)
-    hex_menu.add_command(label="Выделить всё" if LANG == "ru" else "Select All", command=do_hex_select_all)
-
-    def show_hex_menu(event):
-        hex_entry.focus_set()
-        try:
-            hex_menu.tk_popup(event.x_root, event.y_root)
-        finally:
-            hex_menu.grab_release()
-
-    hex_entry.bind("<Button-1>", on_hex_click)
-    hex_entry.bind("<Button-3>", show_hex_menu)
-    hex_entry.bind("<Control-KeyPress>", on_hex_ctrl_key)
-    hex_entry.bind("<Shift-Insert>", do_hex_paste)
-    hex_entry.bind("<Control-Insert>", do_hex_copy)
-    hex_entry.bind("<Return>", on_hex_enter)
-    hex_entry.bind("<FocusOut>", on_hex_focus_out)
-
-    eye_canvas = tk.Canvas(controls_row, width=ctrl_h, height=ctrl_h, bg=PANEL_BG,
-                           highlightthickness=0, cursor="hand2")
-    eye_canvas.pack(side=tk.LEFT, padx=(int(6 * scale), 0))
-
-    def draw_eye_btn(hover=False):
-        eye_canvas.delete("all")
-        if state["sampling"]:
-            col = ACCENT_SOFT_HOVER if hover else ACCENT_SOFT
-        else:
-            col = BTN_BG_HOVER if hover else BTN_BG
-        draw_round_rect(eye_canvas, ctrl_h, ctrl_h, col, radius=6)
-        photo = _feather_photo(int(round(ctrl_h * 0.52)), TEXT_COLOR)
-        if photo is not None:
-            eye_canvas.create_image(ctrl_h // 2, ctrl_h // 2,
-                                    image=photo, anchor="center")
-        else:
-            draw_vector_eyedropper(eye_canvas, ctrl_h // 2, ctrl_h // 2,
-                                   color=TEXT_COLOR)
-
-    def update_live_preview(hex_col, sync_entry=True):
-        state["hex"] = hex_col
-        set_accent_color(hex_col, record_history=False, persist=False)
-        _paint_swatch(hex_col)
-        if sync_entry:
-            _set_entry_text(hex_col.upper())
-        draw_eye_btn()
-
-    def stop_eyedropper(restore_on_cancel=False):
-        if state["sample_job"] is not None:
-            try:
-                root_window.after_cancel(state["sample_job"])
-            except Exception:
-                pass
-            state["sample_job"] = None
-        if state["sampling"]:
-            state["sampling"] = False
-            state["wait_release"] = False
-            _set_dim_suppressed(False)
-            try:
-                win.attributes("-alpha", 1.0)
-            except Exception:
-                pass
-            if popup_window is not None:
-                try:
-                    popup_window.attributes("-alpha", 1.0)
-                except Exception:
-                    pass
-            if restore_on_cancel:
-                apply_hsv_from_hex_local(state["sample_prev_hex"])
-                update_live_preview(state["sample_prev_hex"])
-            draw_eye_btn(False)
-
-    def _poll_eyedropper():
-        if not state["sampling"] or color_picker_window is not win:
-            return
-        l_state = _user32.GetAsyncKeyState(0x01)
-        r_state = _user32.GetAsyncKeyState(0x02)
-        esc_state = _user32.GetAsyncKeyState(0x1B)
-        l_down = bool(l_state & 0x8000)
-        l_pressed = bool(l_state & 0x8001)
-        r_pressed = bool(r_state & 0x8001)
-        esc_pressed = bool(esc_state & 0x8001)
-
-        action = eyedropper_action(
-            l_down, l_pressed, r_pressed, esc_pressed,
-            state["wait_release"])
-        if action == "release_done":
-            state["wait_release"] = False
-        elif action == "cancel":
-            stop_eyedropper(restore_on_cancel=True)
-            return
-        elif action in ("sample", "sample_finish"):
-            rgb = _sample_cursor_rgb()
-            if rgb is not None:
-                sampled_hex = _rgb_to_hex(*rgb)
-                if sampled_hex != state["hex"]:
-                    apply_hsv_from_hex_local(sampled_hex)
-                    update_live_preview(sampled_hex)
-            if action == "sample_finish":
-                stop_eyedropper(restore_on_cancel=False)
-                try:
-                    win.focus_force()
-                except Exception:
-                    pass
-                return
-
-        state["sample_job"] = root_window.after(16, _poll_eyedropper)
-
-    def start_eyedropper(e=None):
-        if state["sampling"]:
-            stop_eyedropper(restore_on_cancel=True)
-            return
-        _user32.GetAsyncKeyState(0x01)
-        _user32.GetAsyncKeyState(0x02)
-        _user32.GetAsyncKeyState(0x1B)
-        state["sample_prev_hex"] = state["hex"]
-        state["sampling"] = True
-        state["wait_release"] = True
-        _set_dim_suppressed(True)
-        draw_eye_btn(True)
-        try:
-            win.attributes("-alpha", 0.92)
-        except Exception:
-            pass
-        if popup_window is not None:
-            try:
-                popup_window.attributes("-alpha", 0.85)
-            except Exception:
-                pass
-        state["sample_job"] = root_window.after(16, _poll_eyedropper)
-
-    eye_canvas.bind("<Enter>", lambda e: draw_eye_btn(True))
-    eye_canvas.bind("<Leave>", lambda e: draw_eye_btn(False))
-    eye_canvas.bind("<Button-1>", start_eyedropper)
-
-    def dismiss_without_apply(e=None):
-        stop_eyedropper(restore_on_cancel=False)
-        set_accent_color(prev_accent, record_history=False, persist=False)
-        close_color_picker()
-        if popup_window is not None:
-            try:
-                popup_window.focus_force()
-            except Exception:
-                pass
-
-    def apply_and_close(e=None):
-        stop_eyedropper(restore_on_cancel=False)
-        set_accent_color(state["hex"], record_history=True, persist=True)
-        close_color_picker()
-        if popup_window is not None:
-            try:
-                popup_window.focus_force()
-            except Exception:
-                pass
-
-    apply_w = int(88 * scale)
-    apply_canvas = tk.Canvas(controls_row, width=apply_w, height=ctrl_h, bg=PANEL_BG,
-                             highlightthickness=0, cursor="hand2")
-    apply_canvas.pack(side=tk.RIGHT, padx=(int(6 * scale), 0))
-
-    def draw_apply_btn(hover=False):
-        apply_canvas.delete("all")
-        col = BTN_BG_HOVER if hover else BTN_BG
-        draw_round_rect(apply_canvas, apply_w, ctrl_h, col, radius=6)
-        apply_canvas.create_text(apply_w / 2, ctrl_h / 2, text=t("color_apply"),
-                                 fill=TEXT_COLOR, font=("Segoe UI", 9), anchor="center")
-
-    apply_canvas.bind("<Enter>", lambda e: draw_apply_btn(True))
-    apply_canvas.bind("<Leave>", lambda e: draw_apply_btn(False))
-    apply_canvas.bind("<Button-1>", apply_and_close)
-    draw_apply_btn(False)
-
-    render_lum()
-    render_spectrum()
-    update_live_preview(state["hex"])
-
-    win.update_idletasks()
-    pw = max(int(310 * scale), win.winfo_reqwidth())
-    ph = win.winfo_reqheight()
-    wl, wt, wr, wb = _active_monitor_work_area()
-    popup_rect = None
-    if popup_window is not None:
-        popup_rect = (
-            popup_window.winfo_x(), popup_window.winfo_y(),
-            popup_window.winfo_width(), popup_window.winfo_height())
-    x_pos, y_pos = picker_position(
-        pw, ph, popup_rect, (wl, wt, wr, wb))
-    win.geometry(f"{pw}x{ph}+{x_pos}+{y_pos}")
-
-    win.protocol("WM_DELETE_WINDOW", dismiss_without_apply)
-    win.bind("<Escape>", dismiss_without_apply)
-    win.bind("<Return>", lambda e: None if e.widget is hex_entry else apply_and_close(e))
-
-    win.deiconify()
-    win.focus_force()
-    _color_opened_at = time.monotonic()
+    if color_picker_dialog is not None:
+        ui_call(color_picker_dialog.open)
 
 def _decorate_about(win):
     try:
@@ -4058,6 +3549,7 @@ def _tray_fallback_check():
 
 def main():
     global tray_icon_ref, brightness_thread, _app_started, panel_controller
+    global color_picker_dialog
 
     threading.Thread(target=_save_worker, daemon=True).start()
     threading.Thread(target=tk_thread_main, daemon=True).start()
@@ -4099,6 +3591,47 @@ def main():
         shutting_down=_shutting_down,
         logger=_tray_debug,
         dpi_scope=_panel_dpi_scope,
+    )
+
+    color_picker_dialog = ColorPickerDialog(
+        tk=tk,
+        root=root_window,
+        translate=t,
+        lang=lambda: LANG,
+        scale=_ui_scale,
+        colors={
+            "panel": lambda: PANEL_BG,
+            "border": lambda: BORDER_COLOR,
+            "text": lambda: TEXT_COLOR,
+            "muted": lambda: MUTED_COLOR,
+            "field_bg": lambda: FIELD_BG,
+            "field_fg": lambda: FIELD_FG,
+            "btn": lambda: BTN_BG,
+            "btn_hover": lambda: BTN_BG_HOVER,
+            "accent_soft": lambda: ACCENT_SOFT,
+            "accent_soft_hover": lambda: ACCENT_SOFT_HOVER,
+        },
+        accent=lambda: accent_color,
+        history=lambda: color_history,
+        max_history=COLOR_HISTORY_MAX,
+        default_accent=DEFAULT_ACCENT,
+        set_dim_suppressed=_set_dim_suppressed,
+        set_accent_color=set_accent_color,
+        build_spectrum=_build_excel_spectrum_image,
+        build_lum=_build_lum_bar_image,
+        feather_photo=_feather_photo,
+        draw_round_rect=draw_round_rect,
+        draw_vector=draw_vector_eyedropper,
+        sample_cursor_rgb=_sample_cursor_rgb,
+        user32=_user32,
+        dwmapi=_dwmapi,
+        dwm_corner=DWMWA_WINDOW_CORNER_PREFERENCE,
+        apply_dark_titlebar=_apply_dark_titlebar,
+        work_area=_active_monitor_work_area,
+        popup=lambda: popup_window,
+        resource_path=_resource_path,
+        normalize_hex=_normalize_hex_color,
+        extract_hex=_extract_hex_code,
     )
 
     tray_icon_ref = build_tray_icon(
