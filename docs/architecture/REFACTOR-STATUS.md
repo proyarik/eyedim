@@ -49,11 +49,12 @@
 | `c0ac1b3` | 4p: color-picker state/layout helpers |
 | `ab4cfd5` | 4q: panel-test patterns |
 | `b6c4ee8` | 4r: panel-test controller |
+| `c4c1a8a` | 4s: color-picker state math |
 
 Проверки на момент чекпоинта:
 
 - `python -m py_compile` всех модулей — OK.
-- `python -m unittest discover -s tests -p "test_*.py"` — **278/278 OK**.
+- `python -m unittest discover -s tests -p "test_*.py"` — **284/284 OK**.
 - `py_compile` всех модулей и `eyedim_ui/*.py` — OK.
 - PyInstaller `--onedir` собран; exe стартует, трей виден (smoke 2026-12-04 03:18).
 - PyInstaller `--onedir` собирается, все `eyedim_*` модули в архиве.
