@@ -105,7 +105,12 @@ from eyedim_brightness import (BrightnessWorker, VcpWriter,
                                advance_brightness, restore_brightness)
 from eyedim_dimming import DimController
 from eyedim_gamma import apply_gamma_pairs
-from eyedim_winapi import Win32GammaApi
+from eyedim_winapi import (
+    PHYSICAL_MONITOR as _PHYSICAL_MONITOR,
+    VCP_BRIGHTNESS,
+    Win32GammaApi,
+    init_dxva2,
+)
 from eyedim_monitors import (
     enumerate_monitor_dicts,
     enumerate_monitor_snapshot,
@@ -1207,33 +1212,7 @@ def gamma_worker():
 
 threading.Thread(target=gamma_worker, daemon=True).start()
 
-VCP_BRIGHTNESS = 0x10
-
-class _PHYSICAL_MONITOR(ctypes.Structure):
-    _fields_ = [("handle", wintypes.HANDLE), ("description", wintypes.WCHAR * 128)]
-
-def _init_dxva2():
-    """Define 64-bit safe DXVA2 prototypes once, before any DDC/CI use."""
-    if _dxva2 is None:
-        return
-    try:
-        dxva2 = _dxva2
-        dxva2.GetNumberOfPhysicalMonitorsFromHMONITOR.argtypes = [
-            wintypes.HMONITOR, ctypes.POINTER(wintypes.DWORD)]
-        dxva2.GetNumberOfPhysicalMonitorsFromHMONITOR.restype = wintypes.BOOL
-        dxva2.GetPhysicalMonitorsFromHMONITOR.argtypes = [
-            wintypes.HMONITOR, wintypes.DWORD,
-            ctypes.POINTER(_PHYSICAL_MONITOR)]
-        dxva2.GetPhysicalMonitorsFromHMONITOR.restype = wintypes.BOOL
-        dxva2.SetVCPFeature.argtypes = [
-            wintypes.HANDLE, wintypes.BYTE, wintypes.DWORD]
-        dxva2.SetVCPFeature.restype = wintypes.BOOL
-        dxva2.DestroyPhysicalMonitor.argtypes = [wintypes.HANDLE]
-        dxva2.DestroyPhysicalMonitor.restype = wintypes.BOOL
-    except Exception as exc:
-        _tray_debug(f"dxva2 prototypes failed: {exc!r}")
-
-_init_dxva2()
+init_dxva2(_dxva2, _tray_debug)
 
 VCP_MAX_FAILURES = 2
 brightness_worker_ref = None

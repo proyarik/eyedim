@@ -7,6 +7,36 @@ CreateDC fallback and ramp submission can be tested with fakes.
 from __future__ import annotations
 
 import ctypes
+from ctypes import wintypes
+
+VCP_BRIGHTNESS = 0x10
+
+
+class PHYSICAL_MONITOR(ctypes.Structure):
+    _fields_ = [("handle", wintypes.HANDLE),
+                ("description", wintypes.WCHAR * 128)]
+
+
+def init_dxva2(dxva2, logger=None) -> None:
+    """Define 64-bit safe DXVA2 prototypes once, before any DDC/CI use."""
+    if dxva2 is None:
+        return
+    try:
+        dxva2.GetNumberOfPhysicalMonitorsFromHMONITOR.argtypes = [
+            wintypes.HMONITOR, ctypes.POINTER(wintypes.DWORD)]
+        dxva2.GetNumberOfPhysicalMonitorsFromHMONITOR.restype = wintypes.BOOL
+        dxva2.GetPhysicalMonitorsFromHMONITOR.argtypes = [
+            wintypes.HMONITOR, wintypes.DWORD,
+            ctypes.POINTER(PHYSICAL_MONITOR)]
+        dxva2.GetPhysicalMonitorsFromHMONITOR.restype = wintypes.BOOL
+        dxva2.SetVCPFeature.argtypes = [
+            wintypes.HANDLE, wintypes.BYTE, wintypes.DWORD]
+        dxva2.SetVCPFeature.restype = wintypes.BOOL
+        dxva2.DestroyPhysicalMonitor.argtypes = [wintypes.HANDLE]
+        dxva2.DestroyPhysicalMonitor.restype = wintypes.BOOL
+    except Exception as exc:
+        if logger is not None:
+            logger(f"dxva2 prototypes failed: {exc!r}")
 
 
 class Win32GammaApi:
