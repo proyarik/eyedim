@@ -82,6 +82,30 @@ def clear_spectrum_cache() -> None:
     _spectrum_photo_cache.clear()
 
 
+def sanitize_history(raw_list, current_col, default_accent, max_items):
+    out = []
+    seen = set()
+    candidates = [current_col, default_accent]
+    if isinstance(raw_list, list):
+        candidates.extend(raw_list)
+    for item in candidates:
+        norm = normalize_hex_color(item, "")
+        if norm and norm not in seen:
+            seen.add(norm)
+            out.append(norm)
+        if len(out) >= max_items:
+            break
+    return out
+
+
+def push_history(history, hex_color, max_items):
+    norm = normalize_hex_color(hex_color, "")
+    if not norm:
+        return list(history)
+    updated = [norm] + [c for c in history if c != norm]
+    return updated[:max_items]
+
+
 def build_excel_spectrum_image(w, h, lum=1.0):
     lum_q = int(round(max(0.1, min(1.0, lum)) * 100))
     key = ("excel_sv", w, h, lum_q)

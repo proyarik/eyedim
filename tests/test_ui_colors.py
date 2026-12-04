@@ -13,8 +13,10 @@ from eyedim_ui.colors import (  # noqa: E402
     hex_to_rgb,
     hsv_to_rgb,
     normalize_hex_color,
+    push_history,
     rgb_to_hex,
     rgb_to_hsv,
+    sanitize_history,
 )
 
 
@@ -66,6 +68,30 @@ class TestSpectrumImages(unittest.TestCase):
         clear_spectrum_cache()
         second = build_excel_spectrum_image(8, 8, 0.5)
         self.assertIsNot(first, second)
+
+
+class TestColorHistory(unittest.TestCase):
+    def test_sanitize_dedupes_and_caps(self):
+        out = sanitize_history(
+            ["#AABBCC", "bad", "#aabbcc", "#112233"],
+            "#445566", "#d98a12", 4)
+        self.assertEqual(out, ["#445566", "#d98a12", "#aabbcc", "#112233"])
+
+    def test_sanitize_non_list(self):
+        self.assertEqual(
+            sanitize_history("bad", "#445566", "#d98a12", 4),
+            ["#445566", "#d98a12"])
+
+    def test_push_prepends_and_dedupes(self):
+        self.assertEqual(
+            push_history(["#111111", "#222222"], "#222222", 3),
+            ["#222222", "#111111"])
+        self.assertEqual(
+            push_history(["#111111", "#222222", "#333333"], "#444444", 3),
+            ["#444444", "#111111", "#222222"])
+
+    def test_push_invalid_is_noop(self):
+        self.assertEqual(push_history(["#111111"], "bad", 3), ["#111111"])
 
 
 if __name__ == "__main__":

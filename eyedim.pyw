@@ -135,8 +135,10 @@ from eyedim_ui.colors import (
     hex_to_rgb,
     hsv_to_rgb as _hsv_to_rgb,
     normalize_hex_color as _normalize_hex_color,
+    push_history,
     rgb_to_hex as _rgb_to_hex,
     rgb_to_hsv as _rgb_to_hsv,
+    sanitize_history,
 )
 from eyedim_ui.layout import (
     box_key_at,
@@ -521,19 +523,8 @@ def _hex_to_rgb(hex_color):
     return hex_to_rgb(hex_color, DEFAULT_ACCENT)
 
 def _sanitize_history(raw_list, current_col):
-    out = []
-    seen = set()
-    candidates = [current_col, DEFAULT_ACCENT]
-    if isinstance(raw_list, list):
-        candidates.extend(raw_list)
-    for item in candidates:
-        norm = _normalize_hex_color(item, "")
-        if norm and norm not in seen:
-            seen.add(norm)
-            out.append(norm)
-        if len(out) >= COLOR_HISTORY_MAX:
-            break
-    return out
+    return sanitize_history(
+        raw_list, current_col, DEFAULT_ACCENT, COLOR_HISTORY_MAX)
 
 CONFIG_DIR = default_config_dir()
 CONFIG_PATH = config_path(CONFIG_DIR)
@@ -1048,11 +1039,8 @@ def update_tray_icon():
 
 def _push_color_to_history(hex_color):
     global color_history
-    norm = _normalize_hex_color(hex_color, "")
-    if not norm:
-        return
-    updated = [norm] + [c for c in color_history if c != norm]
-    color_history = updated[:COLOR_HISTORY_MAX]
+    color_history = push_history(
+        color_history, hex_color, COLOR_HISTORY_MAX)
 
 def set_accent_color(new_hex, record_history=True, persist=True):
     global accent_color
