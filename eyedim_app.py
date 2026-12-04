@@ -175,6 +175,7 @@ from eyedim_ui.panel_patterns import (
     panel_test_patterns,
 )
 from eyedim_ui.panel_test import PanelTestController
+from eyedim_ui.popup import close_popup as _close_popup_impl
 from eyedim_ui.popup import show_popup_ui
 from eyedim_ui.scale import ui_scale
 from eyedim_ui.labels import (
@@ -2279,65 +2280,7 @@ def _destroy_orphan_popups():
             pass
 
 def close_popup():
-    global popup_window, brightness_slider_ref, night_slider_ref, contrast_slider_ref
-    global _last_popup_close_at
-    _cancel_popup_autoclose()
-    _cancel_popup_watch()
-    _cancel_mouse_watch()
-    _last_popup_close_at = time.monotonic()
-    _hide_tooltip()
-    global brightness_label_ref, night_label_ref, contrast_label_ref
-    global mode_btn_redraw_ref, palette_btn_redraw_ref
-    global mini_map_canvas_ref, target_name_ref, target_sub_ref, all_link_ref
-    global _popup_refresh_ref, _popup_icons_ref, _mini_hover_key
-    global dim_slider_ref, dim_label_ref
-    close_color_picker()
-    _hide_monitor_outline()
-    _mini_hover_key = None
-    _popup_refresh_ref = None
-    _popup_icons_ref = None
-    mini_map_canvas_ref = None
-    target_name_ref = None
-    target_sub_ref = None
-    all_link_ref = None
-    dim_slider_ref = None
-    dim_label_ref = None
-    mode_btn_redraw_ref = None
-    palette_btn_redraw_ref = None
-    brightness_slider_ref = None
-    night_slider_ref = None
-    contrast_slider_ref = None
-    brightness_label_ref = None
-    night_label_ref = None
-    contrast_label_ref = None
-    if popup_window:
-        win = popup_window
-        # Hide before destroying: destroying a visible topmost window while
-        # another app is being activated can leave a stale/partial window.
-        try:
-            win.withdraw()
-            win.update_idletasks()
-        except Exception:
-            pass
-        destroyed = False
-        for _attempt in range(2):
-            try:
-                win.destroy()
-                destroyed = True
-                break
-            except Exception as exc:
-                _tray_debug(f"close_popup destroy failed: {exc!r}")
-                try:
-                    win.withdraw()
-                except Exception:
-                    pass
-        if not destroyed:
-            try:
-                win.tk.call("destroy", win._w)
-            except Exception:
-                pass
-        popup_window = None
-    _destroy_orphan_popups()
+    _close_popup_impl(_popup_app)
 
 def close_about():
     if about_dialog is not None:

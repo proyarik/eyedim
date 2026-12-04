@@ -255,3 +255,58 @@ def show_popup_ui(app):
     app._start_mouse_watch()
 
 
+
+
+def close_popup(app):
+    app._cancel_popup_autoclose()
+    app._cancel_popup_watch()
+    app._cancel_mouse_watch()
+    app._last_popup_close_at = app.time.monotonic()
+    app._hide_tooltip()
+    app.close_color_picker()
+    app._hide_monitor_outline()
+    app._mini_hover_key = None
+    app._popup_refresh_ref = None
+    app._popup_icons_ref = None
+    app.mini_map_canvas_ref = None
+    app.target_name_ref = None
+    app.target_sub_ref = None
+    app.all_link_ref = None
+    app.dim_slider_ref = None
+    app.dim_label_ref = None
+    app.mode_btn_redraw_ref = None
+    app.palette_btn_redraw_ref = None
+    app.brightness_slider_ref = None
+    app.night_slider_ref = None
+    app.contrast_slider_ref = None
+    app.brightness_label_ref = None
+    app.night_label_ref = None
+    app.contrast_label_ref = None
+    if app.popup_window:
+        win = app.popup_window
+        # Hide before destroying: destroying a visible topmost window while
+        # another app is being activated can leave a stale/partial window.
+        try:
+            win.withdraw()
+            win.update_idletasks()
+        except Exception:
+            pass
+        destroyed = False
+        for _attempt in range(2):
+            try:
+                win.destroy()
+                destroyed = True
+                break
+            except Exception as exc:
+                app._tray_debug(f"close_popup destroy failed: {exc!r}")
+                try:
+                    win.withdraw()
+                except Exception:
+                    pass
+        if not destroyed:
+            try:
+                win.tk.call("destroy", win._w)
+            except Exception:
+                pass
+        app.popup_window = None
+    app._destroy_orphan_popups()
