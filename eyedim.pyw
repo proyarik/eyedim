@@ -140,6 +140,10 @@ from eyedim_ui.colors import (
     rgb_to_hsv as _rgb_to_hsv,
     sanitize_history,
 )
+from eyedim_ui.labels import (
+    target_name as _target_name_impl,
+    target_subtitle as _target_subtitle_impl,
+)
 from eyedim_ui.layout import (
     box_key_at,
     mini_map_boxes,
@@ -3126,17 +3130,11 @@ def _monitor_position_text(m):
     return monitor_position_text(m, MONITORS, t)
 
 def _target_name():
-    if state.target == "all":
-        return t("target_all")
-    m = MONITOR_BY_KEY.get(state.target) or {}
-    return t("target_mon").format(m.get("index", 0) + 1)
+    return _target_name_impl(state.target, MONITOR_BY_KEY, t)
 
 def _target_subtitle():
-    if state.target == "all":
-        return t("target_all_sub")
-    m = MONITOR_BY_KEY.get(state.target) or {}
-    name = m.get("name") or "Display"
-    return f"{name} · {_monitor_position_text(m)}"
+    return _target_subtitle_impl(
+        state.target, MONITOR_BY_KEY, t, _monitor_position_text)
 
 def _mini_map_boxes(cw, ch):
     return mini_map_boxes(MONITORS, cw, ch)
