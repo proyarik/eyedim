@@ -93,7 +93,6 @@ import urllib.request
 import urllib.parse
 import webbrowser
 import io
-import re
 import time
 
 from eyedim_core import (
@@ -139,6 +138,7 @@ from eyedim_ui.colors import (
     build_excel_spectrum_image as _build_excel_spectrum_image,
     build_lum_bar_image as _build_lum_bar_image,
     clear_spectrum_cache,
+    extract_hex_code as _extract_hex_code,
     hex_to_rgb,
     hsv_to_rgb as _hsv_to_rgb,
     normalize_hex_color as _normalize_hex_color,
@@ -2114,14 +2114,6 @@ def _sample_cursor_rgb():
         return (colorref & 0xFF, (colorref >> 8) & 0xFF, (colorref >> 16) & 0xFF)
     finally:
         user32.ReleaseDC(None, hdc)
-
-def _extract_hex_code(raw_text):
-    if not raw_text:
-        return ""
-    m = re.search(r"#?([0-9a-fA-F]{6})", str(raw_text).strip())
-    if not m:
-        return ""
-    return ("#" + m.group(1)).lower()
 
 def close_color_picker():
     global color_picker_window, _picking_color, _color_focus_job

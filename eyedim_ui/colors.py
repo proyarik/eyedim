@@ -82,6 +82,16 @@ def clear_spectrum_cache() -> None:
     _spectrum_photo_cache.clear()
 
 
+def extract_hex_code(raw_text):
+    import re
+    if not raw_text:
+        return ""
+    match = re.search(r"#?([0-9a-fA-F]{6})", str(raw_text).strip())
+    if not match:
+        return ""
+    return ("#" + match.group(1)).lower()
+
+
 def sanitize_history(raw_list, current_col, default_accent, max_items):
     out = []
     seen = set()

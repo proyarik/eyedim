@@ -10,6 +10,7 @@ from eyedim_ui.colors import (  # noqa: E402
     build_excel_spectrum_image,
     build_lum_bar_image,
     clear_spectrum_cache,
+    extract_hex_code,
     hex_to_rgb,
     hsv_to_rgb,
     normalize_hex_color,
@@ -71,6 +72,12 @@ class TestSpectrumImages(unittest.TestCase):
 
 
 class TestColorHistory(unittest.TestCase):
+    def test_extract_hex(self):
+        self.assertEqual(extract_hex_code("#AABBCC"), "#aabbcc")
+        self.assertEqual(extract_hex_code("color #123456!"), "#123456")
+        self.assertEqual(extract_hex_code("nope"), "")
+        self.assertEqual(extract_hex_code(None), "")
+
     def test_sanitize_dedupes_and_caps(self):
         out = sanitize_history(
             ["#AABBCC", "bad", "#aabbcc", "#112233"],
