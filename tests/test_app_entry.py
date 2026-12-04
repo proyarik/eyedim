@@ -26,6 +26,18 @@ class TestEntryPoint(unittest.TestCase):
         self.assertIn("from eyedim_app import main", text)
         self.assertLess(len(text.splitlines()), 15)
 
+    def test_popup_proxy_forwards_globals(self):
+        code = (
+            "import eyedim_app; "
+            "eyedim_app._popup_app._probe_value = 123; "
+            "print(eyedim_app._popup_app._probe_value, "
+            "eyedim_app._probe_value)")
+        result = subprocess.run(
+            [sys.executable, "-c", code], cwd=ROOT,
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "123 123")
+
 
 if __name__ == "__main__":
     unittest.main()

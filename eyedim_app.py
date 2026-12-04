@@ -175,6 +175,7 @@ from eyedim_ui.panel_patterns import (
     panel_test_patterns,
 )
 from eyedim_ui.panel_test import PanelTestController
+from eyedim_ui.popup import show_popup_ui
 from eyedim_ui.scale import ui_scale
 from eyedim_ui.labels import (
     target_name as _target_name_impl,
@@ -663,6 +664,19 @@ _wts_notified = False
 _hotkey_registered = False
 mode_btn_redraw_ref = None
 palette_btn_redraw_ref = None
+_app_module = sys.modules[__name__]
+
+
+class _PopupAppProxy:
+    def __getattr__(self, name):
+        return getattr(_app_module, name)
+
+    def __setattr__(self, name, value):
+        setattr(_app_module, name, value)
+
+
+_popup_app = _PopupAppProxy()
+
 color_picker_dialog = None
 
 def save_config(clean_exit=False):
@@ -2919,264 +2933,11 @@ def _refresh_test_launcher():
 
 
 def _show_popup_ui():
-    global popup_window, brightness_slider_ref, night_slider_ref, contrast_slider_ref
-    global brightness_label_ref, night_label_ref, contrast_label_ref
-    global mode_btn_redraw_ref, palette_btn_redraw_ref
-    global mini_map_canvas_ref, target_name_ref, target_sub_ref, all_link_ref
-    global _popup_refresh_ref, _popup_icons_ref
-    global dim_slider_ref, dim_label_ref
-    global _popup_opened_at
-    if popup_window is not None:
-        close_popup()
-        return
-    _destroy_orphan_popups()
-    if time.monotonic() - _last_popup_close_at < 0.3:
-        return
+    show_popup_ui(_popup_app)
 
-    close_about()
-
-    sel = state.selection()
-    scale = _ui_scale()
-    pw = int(round(POPUP_W * scale))
-    ph = int(round(popup_height() * scale))
-
-    win = tk.Toplevel(root_window)
-    popup_window = win
-    win._is_eyedim_popup = True
-    win.title(t("window_title"))
-    win.geometry(f"{pw}x{ph}")
-    win.attributes("-topmost", True)
-    win.resizable(False, False)
-    win.overrideredirect(True)
-
-    win.update_idletasks()
-    try:
-        hwnd = _user32.GetParent(win.winfo_id())
-        if not hwnd:
-            hwnd = win.winfo_id()
-        _dwmapi.DwmSetWindowAttribute(
-            hwnd, DWMWA_WINDOW_CORNER_PREFERENCE,
-            ctypes.byref(ctypes.c_int(2)), ctypes.sizeof(ctypes.c_int))
-    except Exception:
-        pass
-
-    x_pos, y_pos = _popup_screen_position(pw, ph)
-    win.geometry(f"+{x_pos}+{y_pos}")
-
-    frame = tk.Frame(win, padx=int(16 * scale), pady=int(14 * scale), bg=PANEL_BG)
-    win.config(bg=PANEL_BG)
-    frame.pack(fill=tk.BOTH, expand=True)
-    frame.columnconfigure(1, weight=1)
-
-    head = tk.Frame(frame, bg=PANEL_BG)
-    head.grid(row=0, column=0, columnspan=4, sticky="ew", pady=(0, int(4 * scale)))
-
-    mini_map_canvas_ref = tk.Canvas(head, width=int(MINI_W * scale),
-                                    height=int(MINI_H * scale), bg=PANEL_BG,
-                                    highlightthickness=0, cursor="hand2")
-    mini_map_canvas_ref.pack(side="left")
-    mini_map_canvas_ref.bind("<Button-1>", _on_map_click)
-    mini_map_canvas_ref.bind("<Motion>", _on_map_motion)
-    mini_map_canvas_ref.bind("<Leave>", _on_map_leave)
-
-    text_box = tk.Frame(head, bg=PANEL_BG)
-    text_box.pack(side="left", padx=(int(9 * scale), 0), fill="y")
-    target_name_ref = tk.Label(text_box, text=_target_name(),
-                               font=("Segoe UI", 9, "bold"), fg=TEXT_COLOR,
-                               bg=PANEL_BG, anchor="w", justify="left")
-    target_name_ref.pack(anchor="w")
-    target_sub_ref = tk.Label(text_box, text=_target_subtitle(),
-                              font=("Segoe UI", 7), fg=MUTED_COLOR,
-                              bg=PANEL_BG, anchor="w", justify="left")
-    target_sub_ref.pack(anchor="w")
-
-    all_link_ref = tk.Canvas(head, width=int(44 * scale), height=int(30 * scale),
-                             bg=PANEL_BG, highlightthickness=0, cursor="hand2")
-    all_link_ref.pack(side="right")
-    all_link_ref.bind("<Button-1>", lambda e: _set_target("all"))
-    all_link_ref.bind("<Enter>", _on_link_enter)
-    all_link_ref.bind("<Leave>", _on_link_leave)
-
-    _popup_refresh_ref = _refresh_target_ui
-    _popup_icons_ref = _redraw_header_icons
-    win.bind("<Key>", _popup_key)
-
-    canvas_sun = tk.Canvas(frame, width=int(26 * scale), height=int(22 * scale),
-                           bg=PANEL_BG, highlightthickness=0)
-    canvas_sun.grid(row=1, column=0, sticky="w", padx=(0, int(4 * scale)))
-    draw_vector_sun(canvas_sun, int(13 * scale), int(11 * scale))
-    _attach_tooltip(canvas_sun, t("tooltip_brightness"))
-
-    brightness_slider_ref = _make_slider(frame, from_=0, to=100,
-                                       command=set_brightness, initial=sel.brightness)
-    brightness_slider_ref.grid(row=1, column=1, columnspan=2, sticky="ew",
-                               padx=(0, int(6 * scale)))
-
-    brightness_label_ref = tk.Label(frame, text=f"{sel.brightness}",
-                                    font=("Segoe UI", 10), fg=TEXT_COLOR,
-                                    bg=PANEL_BG, width=4, anchor="e")
-    brightness_label_ref.grid(row=1, column=3, sticky="e")
-
-    canvas_moon = tk.Canvas(frame, width=int(26 * scale), height=int(22 * scale),
-                            bg=PANEL_BG, highlightthickness=0)
-    canvas_moon.grid(row=2, column=0, sticky="w", padx=(0, int(4 * scale)),
-                     pady=(int(2 * scale), 0))
-    draw_vector_moon(canvas_moon, int(13 * scale), int(11 * scale), bg=PANEL_BG)
-    _attach_tooltip(canvas_moon, t("tooltip_night_light"))
-
-    night_slider_ref = _make_slider(frame, from_=0, to=100,
-                                  command=set_night_light, initial=sel.night_light)
-    night_slider_ref.grid(row=2, column=1, columnspan=2, sticky="ew",
-                          padx=(0, int(6 * scale)), pady=(int(2 * scale), 0))
-
-    night_label_ref = tk.Label(frame, text=f"{sel.night_light}",
-                               font=("Segoe UI", 10), fg=TEXT_COLOR,
-                               bg=PANEL_BG, width=4, anchor="e")
-    night_label_ref.grid(row=2, column=3, sticky="e", pady=(int(2 * scale), 0))
-
-    canvas_dim = tk.Canvas(frame, width=int(26 * scale), height=int(22 * scale),
-                           bg=PANEL_BG, highlightthickness=0)
-    canvas_dim.grid(row=3, column=0, sticky="w", padx=(0, int(4 * scale)),
-                    pady=(int(2 * scale), 0))
-    draw_vector_dim(canvas_dim, int(13 * scale), int(11 * scale))
-    _attach_tooltip(canvas_dim, t("tooltip_dim_overlay"))
-
-    dim_slider_ref = _make_slider(frame, from_=0, to=100,
-                                command=set_dim, initial=sel.dim)
-    dim_slider_ref.grid(row=3, column=1, columnspan=2, sticky="ew",
-                        padx=(0, int(6 * scale)), pady=(int(2 * scale), 0))
-
-    dim_label_ref = tk.Label(frame, text=f"{sel.dim}",
-                             font=("Segoe UI", 10), fg=TEXT_COLOR,
-                             bg=PANEL_BG, width=4, anchor="e")
-    dim_label_ref.grid(row=3, column=3, sticky="e", pady=(int(2 * scale), 0))
-
-    canvas_contrast = tk.Canvas(frame, width=int(26 * scale), height=int(22 * scale),
-                                bg=PANEL_BG, highlightthickness=0)
-    canvas_contrast.grid(row=4, column=0, sticky="w", padx=(0, int(4 * scale)),
-                         pady=(int(2 * scale), 0))
-    draw_vector_contrast(canvas_contrast, int(13 * scale), int(11 * scale))
-    _attach_tooltip(canvas_contrast, t("tooltip_contrast"))
-
-    contrast_slider_ref = _make_slider(frame, from_=0, to=100,
-                                     command=set_contrast, initial=sel.contrast)
-    contrast_slider_ref.grid(row=4, column=1, columnspan=2, sticky="ew",
-                             padx=(0, int(6 * scale)), pady=(int(2 * scale), 0))
-
-    contrast_label_ref = tk.Label(frame, text=f"{sel.contrast}",
-                                  font=("Segoe UI", 10), fg=TEXT_COLOR,
-                                  bg=PANEL_BG, width=4, anchor="e")
-    contrast_label_ref.grid(row=4, column=3, sticky="e", pady=(int(2 * scale), 0))
-
-    btn_canvas = tk.Canvas(frame, height=int(30 * scale), bg=PANEL_BG,
-                           highlightthickness=0, cursor="hand2")
-    btn_canvas.grid(row=5, column=0, columnspan=2, sticky="ew",
-                    padx=(0, int(6 * scale)), pady=(int(8 * scale), 0))
-
-    def current_bg():
-        return BTN_BG
-
-    def current_hover_bg():
-        return BTN_BG_HOVER
-
-    def draw_rounded_btn(bg_col):
-        btn_canvas.delete("all")
-        w = btn_canvas.winfo_width()
-        h = btn_canvas.winfo_height()
-        if w <= 1:
-            w = int(196 * scale)
-        if h <= 1:
-            h = int(30 * scale)
-
-        draw_round_rect(btn_canvas, w, h, bg_col)
-
-        label = t("mode_default") if preset_active else t("mode_user")
-        btn_canvas.create_text(w / 2, h / 2, text=label,
-                               fill=TEXT_COLOR, font=("Segoe UI", 9),
-                               anchor="center")
-
-    btn_canvas.bind("<Configure>", lambda e: draw_rounded_btn(current_bg()))
-    btn_canvas.bind("<Enter>", lambda e: draw_rounded_btn(current_hover_bg()))
-    btn_canvas.bind("<Leave>", lambda e: draw_rounded_btn(current_bg()))
-
-    def on_btn_click(e):
-        toggle_preset()
-        draw_rounded_btn(current_bg())
-
-    btn_canvas.bind("<Button-1>", on_btn_click)
-    mode_btn_redraw_ref = lambda: draw_rounded_btn(current_bg())
-
-    pal_canvas = tk.Canvas(frame, width=int(30 * scale), height=int(30 * scale),
-                           bg=PANEL_BG, highlightthickness=0, cursor="hand2")
-    pal_canvas.grid(row=5, column=2, sticky="e", padx=(0, int(6 * scale)),
-                    pady=(int(8 * scale), 0))
-
-    def draw_palette_btn(hover=False):
-        pal_canvas.delete("all")
-        col = BTN_BG_HOVER if hover else BTN_BG
-        draw_round_rect(pal_canvas, int(30 * scale), int(30 * scale), col)
-        draw_vector_palette(pal_canvas, int(15 * scale), int(15 * scale),
-                            dot_color=accent_color)
-
-    def on_pick_color(e=None):
-        if popup_window is not win:
-            return
-        open_color_picker()
-
-    pal_canvas.bind("<Enter>", lambda e: draw_palette_btn(True))
-    pal_canvas.bind("<Leave>", lambda e: draw_palette_btn(False))
-    pal_canvas.bind("<Button-1>", on_pick_color)
-    palette_btn_redraw_ref = lambda: draw_palette_btn(False)
-
-    tog_canvas = tk.Canvas(frame, width=int(30 * scale), height=int(30 * scale),
-                           bg=PANEL_BG, highlightthickness=0, cursor="hand2")
-    tog_canvas.grid(row=5, column=3, sticky="e", pady=(int(8 * scale), 0))
-    contrast_row_widgets = (canvas_contrast, contrast_slider_ref, contrast_label_ref)
-
-    def draw_toggle(hover=False):
-        tog_canvas.delete("all")
-        if state.show_contrast:
-            col = ACCENT_SOFT_HOVER if hover else ACCENT_SOFT
-        else:
-            col = BTN_BG_HOVER if hover else BTN_BG
-        draw_round_rect(tog_canvas, int(30 * scale), int(30 * scale), col)
-        draw_vector_contrast(tog_canvas, int(15 * scale), int(15 * scale))
-
-    def apply_contrast_visibility():
-        for wdg in contrast_row_widgets:
-            if state.show_contrast:
-                wdg.grid()
-            else:
-                wdg.grid_remove()
-        h = int(round(popup_height() * scale))
-        x_pos, y_pos = _popup_screen_position(pw, h)
-        win.geometry(f"{pw}x{h}+{x_pos}+{y_pos}")
-        draw_toggle()
-        draw_palette_btn()
-
-    def on_toggle_contrast(e=None):
-        with _monitor_lock:
-            state.show_contrast = not state.show_contrast
-        restore_gamma_for_all_monitors()
-        update_tray_icon()
-        schedule_save()
-        apply_contrast_visibility()
-
-    tog_canvas.bind("<Enter>", lambda e: draw_toggle(True))
-    tog_canvas.bind("<Leave>", lambda e: draw_toggle(False))
-    tog_canvas.bind("<Button-1>", on_toggle_contrast)
-    _attach_tooltip(tog_canvas, t("tooltip_contrast"))
-    apply_contrast_visibility()
-
-    _refresh_target_ui()
-    update_popup_labels_and_sliders()
-    _popup_opened_at = time.monotonic()
-    win.focus_force()
-    _raise_popup_above_dim()
-    _fade_in_window(win)
-    _start_mouse_watch()
 
 PANEL_TEST_PATTERNS = panel_test_patterns(_get_font)
+
 
 def _monitor_rects():
     rects = []

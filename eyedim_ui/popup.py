@@ -1,0 +1,257 @@
+"""Popup window construction (phase 4)."""
+
+from __future__ import annotations
+
+
+def show_popup_ui(app):
+    if app.popup_window is not None:
+        app.close_popup()
+        return
+    app._destroy_orphan_popups()
+    if app.time.monotonic() - app._last_popup_close_at < 0.3:
+        return
+
+    app.close_about()
+
+    sel = app.state.selection()
+    scale = app._ui_scale()
+    pw = int(round(app.POPUP_W * scale))
+    ph = int(round(app.popup_height() * scale))
+
+    win = app.tk.Toplevel(app.root_window)
+    app.popup_window = win
+    win._is_eyedim_popup = True
+    win.title(app.t("window_title"))
+    win.geometry(f"{pw}x{ph}")
+    win.attributes("-topmost", True)
+    win.resizable(False, False)
+    win.overrideredirect(True)
+
+    win.update_idletasks()
+    try:
+        hwnd = app._user32.GetParent(win.winfo_id())
+        if not hwnd:
+            hwnd = win.winfo_id()
+        app._dwmapi.DwmSetWindowAttribute(
+            hwnd, app.DWMWA_WINDOW_CORNER_PREFERENCE,
+            app.ctypes.byref(app.ctypes.c_int(2)), app.ctypes.sizeof(app.ctypes.c_int))
+    except Exception:
+        pass
+
+    x_pos, y_pos = app._popup_screen_position(pw, ph)
+    win.geometry(f"+{x_pos}+{y_pos}")
+
+    frame = app.tk.Frame(win, padx=int(16 * scale), pady=int(14 * scale), bg=app.PANEL_BG)
+    win.config(bg=app.PANEL_BG)
+    frame.pack(fill=app.tk.BOTH, expand=True)
+    frame.columnconfigure(1, weight=1)
+
+    head = app.tk.Frame(frame, bg=app.PANEL_BG)
+    head.grid(row=0, column=0, columnspan=4, sticky="ew", pady=(0, int(4 * scale)))
+
+    app.mini_map_canvas_ref = app.tk.Canvas(head, width=int(app.MINI_W * scale),
+                                    height=int(app.MINI_H * scale), bg=app.PANEL_BG,
+                                    highlightthickness=0, cursor="hand2")
+    app.mini_map_canvas_ref.pack(side="left")
+    app.mini_map_canvas_ref.bind("<Button-1>", app._on_map_click)
+    app.mini_map_canvas_ref.bind("<Motion>", app._on_map_motion)
+    app.mini_map_canvas_ref.bind("<Leave>", app._on_map_leave)
+
+    text_box = app.tk.Frame(head, bg=app.PANEL_BG)
+    text_box.pack(side="left", padx=(int(9 * scale), 0), fill="y")
+    app.target_name_ref = app.tk.Label(text_box, text=app._target_name(),
+                               font=("Segoe UI", 9, "bold"), fg=app.TEXT_COLOR,
+                               bg=app.PANEL_BG, anchor="w", justify="left")
+    app.target_name_ref.pack(anchor="w")
+    app.target_sub_ref = app.tk.Label(text_box, text=app._target_subtitle(),
+                              font=("Segoe UI", 7), fg=app.MUTED_COLOR,
+                              bg=app.PANEL_BG, anchor="w", justify="left")
+    app.target_sub_ref.pack(anchor="w")
+
+    app.all_link_ref = app.tk.Canvas(head, width=int(44 * scale), height=int(30 * scale),
+                             bg=app.PANEL_BG, highlightthickness=0, cursor="hand2")
+    app.all_link_ref.pack(side="right")
+    app.all_link_ref.bind("<Button-1>", lambda e: app._set_target("all"))
+    app.all_link_ref.bind("<Enter>", app._on_link_enter)
+    app.all_link_ref.bind("<Leave>", app._on_link_leave)
+
+    app._popup_refresh_ref = app._refresh_target_ui
+    app._popup_icons_ref = app._redraw_header_icons
+    win.bind("<Key>", app._popup_key)
+
+    canvas_sun = app.tk.Canvas(frame, width=int(26 * scale), height=int(22 * scale),
+                           bg=app.PANEL_BG, highlightthickness=0)
+    canvas_sun.grid(row=1, column=0, sticky="w", padx=(0, int(4 * scale)))
+    app.draw_vector_sun(canvas_sun, int(13 * scale), int(11 * scale))
+    app._attach_tooltip(canvas_sun, app.t("tooltip_brightness"))
+
+    app.brightness_slider_ref = app._make_slider(frame, from_=0, to=100,
+                                       command=app.set_brightness, initial=sel.brightness)
+    app.brightness_slider_ref.grid(row=1, column=1, columnspan=2, sticky="ew",
+                               padx=(0, int(6 * scale)))
+
+    app.brightness_label_ref = app.tk.Label(frame, text=f"{sel.brightness}",
+                                    font=("Segoe UI", 10), fg=app.TEXT_COLOR,
+                                    bg=app.PANEL_BG, width=4, anchor="e")
+    app.brightness_label_ref.grid(row=1, column=3, sticky="e")
+
+    canvas_moon = app.tk.Canvas(frame, width=int(26 * scale), height=int(22 * scale),
+                            bg=app.PANEL_BG, highlightthickness=0)
+    canvas_moon.grid(row=2, column=0, sticky="w", padx=(0, int(4 * scale)),
+                     pady=(int(2 * scale), 0))
+    app.draw_vector_moon(canvas_moon, int(13 * scale), int(11 * scale), bg=app.PANEL_BG)
+    app._attach_tooltip(canvas_moon, app.t("tooltip_night_light"))
+
+    app.night_slider_ref = app._make_slider(frame, from_=0, to=100,
+                                  command=app.set_night_light, initial=sel.night_light)
+    app.night_slider_ref.grid(row=2, column=1, columnspan=2, sticky="ew",
+                          padx=(0, int(6 * scale)), pady=(int(2 * scale), 0))
+
+    app.night_label_ref = app.tk.Label(frame, text=f"{sel.night_light}",
+                               font=("Segoe UI", 10), fg=app.TEXT_COLOR,
+                               bg=app.PANEL_BG, width=4, anchor="e")
+    app.night_label_ref.grid(row=2, column=3, sticky="e", pady=(int(2 * scale), 0))
+
+    canvas_dim = app.tk.Canvas(frame, width=int(26 * scale), height=int(22 * scale),
+                           bg=app.PANEL_BG, highlightthickness=0)
+    canvas_dim.grid(row=3, column=0, sticky="w", padx=(0, int(4 * scale)),
+                    pady=(int(2 * scale), 0))
+    app.draw_vector_dim(canvas_dim, int(13 * scale), int(11 * scale))
+    app._attach_tooltip(canvas_dim, app.t("tooltip_dim_overlay"))
+
+    app.dim_slider_ref = app._make_slider(frame, from_=0, to=100,
+                                command=app.set_dim, initial=sel.dim)
+    app.dim_slider_ref.grid(row=3, column=1, columnspan=2, sticky="ew",
+                        padx=(0, int(6 * scale)), pady=(int(2 * scale), 0))
+
+    app.dim_label_ref = app.tk.Label(frame, text=f"{sel.dim}",
+                             font=("Segoe UI", 10), fg=app.TEXT_COLOR,
+                             bg=app.PANEL_BG, width=4, anchor="e")
+    app.dim_label_ref.grid(row=3, column=3, sticky="e", pady=(int(2 * scale), 0))
+
+    canvas_contrast = app.tk.Canvas(frame, width=int(26 * scale), height=int(22 * scale),
+                                bg=app.PANEL_BG, highlightthickness=0)
+    canvas_contrast.grid(row=4, column=0, sticky="w", padx=(0, int(4 * scale)),
+                         pady=(int(2 * scale), 0))
+    app.draw_vector_contrast(canvas_contrast, int(13 * scale), int(11 * scale))
+    app._attach_tooltip(canvas_contrast, app.t("tooltip_contrast"))
+
+    app.contrast_slider_ref = app._make_slider(frame, from_=0, to=100,
+                                     command=app.set_contrast, initial=sel.contrast)
+    app.contrast_slider_ref.grid(row=4, column=1, columnspan=2, sticky="ew",
+                             padx=(0, int(6 * scale)), pady=(int(2 * scale), 0))
+
+    app.contrast_label_ref = app.tk.Label(frame, text=f"{sel.contrast}",
+                                  font=("Segoe UI", 10), fg=app.TEXT_COLOR,
+                                  bg=app.PANEL_BG, width=4, anchor="e")
+    app.contrast_label_ref.grid(row=4, column=3, sticky="e", pady=(int(2 * scale), 0))
+
+    btn_canvas = app.tk.Canvas(frame, height=int(30 * scale), bg=app.PANEL_BG,
+                           highlightthickness=0, cursor="hand2")
+    btn_canvas.grid(row=5, column=0, columnspan=2, sticky="ew",
+                    padx=(0, int(6 * scale)), pady=(int(8 * scale), 0))
+
+    def current_bg():
+        return app.BTN_BG
+
+    def current_hover_bg():
+        return app.BTN_BG_HOVER
+
+    def draw_rounded_btn(bg_col):
+        btn_canvas.delete("all")
+        w = btn_canvas.winfo_width()
+        h = btn_canvas.winfo_height()
+        if w <= 1:
+            w = int(196 * scale)
+        if h <= 1:
+            h = int(30 * scale)
+
+        app.draw_round_rect(btn_canvas, w, h, bg_col)
+
+        label = app.t("mode_default") if app.preset_active else app.t("mode_user")
+        btn_canvas.create_text(w / 2, h / 2, text=label,
+                               fill=app.TEXT_COLOR, font=("Segoe UI", 9),
+                               anchor="center")
+
+    btn_canvas.bind("<Configure>", lambda e: draw_rounded_btn(current_bg()))
+    btn_canvas.bind("<Enter>", lambda e: draw_rounded_btn(current_hover_bg()))
+    btn_canvas.bind("<Leave>", lambda e: draw_rounded_btn(current_bg()))
+
+    def on_btn_click(e):
+        app.toggle_preset()
+        draw_rounded_btn(current_bg())
+
+    btn_canvas.bind("<Button-1>", on_btn_click)
+    app.mode_btn_redraw_ref = lambda: draw_rounded_btn(current_bg())
+
+    pal_canvas = app.tk.Canvas(frame, width=int(30 * scale), height=int(30 * scale),
+                           bg=app.PANEL_BG, highlightthickness=0, cursor="hand2")
+    pal_canvas.grid(row=5, column=2, sticky="e", padx=(0, int(6 * scale)),
+                    pady=(int(8 * scale), 0))
+
+    def draw_palette_btn(hover=False):
+        pal_canvas.delete("all")
+        col = app.BTN_BG_HOVER if hover else app.BTN_BG
+        app.draw_round_rect(pal_canvas, int(30 * scale), int(30 * scale), col)
+        app.draw_vector_palette(pal_canvas, int(15 * scale), int(15 * scale),
+                            dot_color=app.accent_color)
+
+    def on_pick_color(e=None):
+        if app.popup_window is not win:
+            return
+        app.open_color_picker()
+
+    pal_canvas.bind("<Enter>", lambda e: draw_palette_btn(True))
+    pal_canvas.bind("<Leave>", lambda e: draw_palette_btn(False))
+    pal_canvas.bind("<Button-1>", on_pick_color)
+    app.palette_btn_redraw_ref = lambda: draw_palette_btn(False)
+
+    tog_canvas = app.tk.Canvas(frame, width=int(30 * scale), height=int(30 * scale),
+                           bg=app.PANEL_BG, highlightthickness=0, cursor="hand2")
+    tog_canvas.grid(row=5, column=3, sticky="e", pady=(int(8 * scale), 0))
+    contrast_row_widgets = (canvas_contrast, app.contrast_slider_ref, app.contrast_label_ref)
+
+    def draw_toggle(hover=False):
+        tog_canvas.delete("all")
+        if app.state.show_contrast:
+            col = app.ACCENT_SOFT_HOVER if hover else app.ACCENT_SOFT
+        else:
+            col = app.BTN_BG_HOVER if hover else app.BTN_BG
+        app.draw_round_rect(tog_canvas, int(30 * scale), int(30 * scale), col)
+        app.draw_vector_contrast(tog_canvas, int(15 * scale), int(15 * scale))
+
+    def apply_contrast_visibility():
+        for wdg in contrast_row_widgets:
+            if app.state.show_contrast:
+                wdg.grid()
+            else:
+                wdg.grid_remove()
+        h = int(round(app.popup_height() * scale))
+        x_pos, y_pos = app._popup_screen_position(pw, h)
+        win.geometry(f"{pw}x{h}+{x_pos}+{y_pos}")
+        draw_toggle()
+        draw_palette_btn()
+
+    def on_toggle_contrast(e=None):
+        with app._monitor_lock:
+            app.state.show_contrast = not app.state.show_contrast
+        app.restore_gamma_for_all_monitors()
+        app.update_tray_icon()
+        app.schedule_save()
+        apply_contrast_visibility()
+
+    tog_canvas.bind("<Enter>", lambda e: draw_toggle(True))
+    tog_canvas.bind("<Leave>", lambda e: draw_toggle(False))
+    tog_canvas.bind("<Button-1>", on_toggle_contrast)
+    app._attach_tooltip(tog_canvas, app.t("tooltip_contrast"))
+    apply_contrast_visibility()
+
+    app._refresh_target_ui()
+    app.update_popup_labels_and_sliders()
+    app._popup_opened_at = app.time.monotonic()
+    win.focus_force()
+    app._raise_popup_above_dim()
+    app._fade_in_window(win)
+    app._start_mouse_watch()
+
+
