@@ -149,6 +149,7 @@ from eyedim_ui.colors import (
     sanitize_history,
 )
 from eyedim_tray import build_tray_icon
+from eyedim_watcher import GUID, DisplayWatcher
 from eyedim_ui.about import (
     center_geometry,
     fit_about_size,
@@ -660,10 +661,6 @@ def popup_height():
     return POPUP_H + HEADER_H + (24 if state.show_contrast else 0)
 
 _reapply_timer = None
-_watcher_hwnd = None
-_power_notify_handle = None
-_wts_notified = False
-_hotkey_registered = False
 mode_btn_redraw_ref = None
 palette_btn_redraw_ref = None
 _app_module = sys.modules[__name__]
@@ -1520,158 +1517,32 @@ def schedule_reapply(delays=REAPPLY_DELAYS):
     _reapply_timer.daemon = True
     _reapply_timer.start()
 
-WM_DISPLAYCHANGE = 0x007E
-WM_POWERBROADCAST = 0x0218
-WM_WTSSESSION_CHANGE = 0x02B1
-WM_HOTKEY = 0x0312
-MOD_ALT = 0x0001
-MOD_CONTROL = 0x0002
-MOD_NOREPEAT = 0x4000
-VK_D = 0x44
-PBT_APMRESUMESUSPEND = 0x0007
-PBT_APMRESUMEAUTOMATIC = 0x0012
-PBT_POWERSETTINGCHANGE = 0x8013
-WTS_CONSOLE_CONNECT = 0x1
-WTS_SESSION_UNLOCK = 0x8
-NOTIFY_FOR_THIS_SESSION = 0
-DEVICE_NOTIFY_WINDOW_HANDLE = 0
-DISPLAY_STATE_ON = 1
+_display_watcher = None
 
-class GUID(ctypes.Structure):
-    _fields_ = [("Data1", ctypes.c_uint32), ("Data2", ctypes.c_uint16),
-                ("Data3", ctypes.c_uint16), ("Data4", ctypes.c_ubyte * 8)]
-
-    def __eq__(self, other):
-        return bytes(self) == bytes(other)
-
-GUID_CONSOLE_DISPLAY_STATE = GUID(
-    0x6FE69556, 0x704A, 0x47A0,
-    (ctypes.c_ubyte * 8)(0x8F, 0x24, 0xC2, 0x8D, 0x93, 0x6F, 0xDA, 0x47))
-
-class POWERBROADCAST_SETTING(ctypes.Structure):
-    _fields_ = [("PowerSetting", GUID), ("DataLength", ctypes.c_uint32),
-                ("Data", ctypes.c_uint32)]
 
 def start_display_watcher():
-    global _watcher_hwnd, _power_notify_handle, _wts_notified, _hotkey_registered
+    global _display_watcher
+    if _display_watcher is not None:
+        return
+    _display_watcher = DisplayWatcher(
+        user32=_user32,
+        wtsapi32=_wtsapi32,
+        win32gui=win32gui,
+        win32api=win32api,
+        on_display_change=schedule_reapply,
+        on_resume=schedule_reapply,
+        on_unlock=schedule_reapply,
+        on_hotkey=lambda: ui_call(_reset_dim),
+        monitors_dirty=_monitors_dirty,
+        logger=print,
+    )
+    _display_watcher.start()
 
-    def run():
-        global _watcher_hwnd, _power_notify_handle, _wts_notified
-        global _hotkey_registered
-        try:
-            display_state = {"last": None}
-
-            def on_power_setting(lparam):
-                if not lparam:
-                    return
-                pbs = ctypes.cast(lparam, ctypes.POINTER(POWERBROADCAST_SETTING)).contents
-                if pbs.PowerSetting != GUID_CONSOLE_DISPLAY_STATE:
-                    return
-                state = pbs.Data
-                prev = display_state["last"]
-                display_state["last"] = state
-                if state == DISPLAY_STATE_ON and prev is not None and prev != DISPLAY_STATE_ON:
-                    schedule_reapply()
-
-            def wndproc(hwnd, msg, wparam, lparam):
-                try:
-                    if msg == WM_DISPLAYCHANGE:
-                        _monitors_dirty.set()
-                        schedule_reapply()
-                    elif msg == WM_POWERBROADCAST:
-                        if wparam in (PBT_APMRESUMESUSPEND, PBT_APMRESUMEAUTOMATIC):
-                            schedule_reapply()
-                        elif wparam == PBT_POWERSETTINGCHANGE:
-                            on_power_setting(lparam)
-                    elif msg == WM_WTSSESSION_CHANGE:
-                        if wparam in (WTS_SESSION_UNLOCK, WTS_CONSOLE_CONNECT):
-                            schedule_reapply()
-                    elif msg == WM_HOTKEY:
-                        if wparam == 1:
-                            ui_call(_reset_dim)
-                            return 0
-                except Exception:
-                    pass
-                return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
-
-            wc = win32gui.WNDCLASS()
-            wc.hInstance = win32api.GetModuleHandle(None)
-            wc.lpszClassName = "EyedimWatcher"
-            wc.lpfnWndProc = wndproc
-            cls = win32gui.RegisterClass(wc)
-            hwnd = win32gui.CreateWindow(cls, "EyedimWatcher", 0, 0, 0, 0, 0, 0, 0, wc.hInstance, None)
-            _watcher_hwnd = hwnd
-
-            try:
-                reg = _user32.RegisterPowerSettingNotification
-                reg.restype = ctypes.c_void_p
-                reg.argtypes = [wintypes.HANDLE, ctypes.POINTER(GUID), wintypes.DWORD]
-                _power_notify_handle = reg(
-                    hwnd, ctypes.byref(GUID_CONSOLE_DISPLAY_STATE),
-                    DEVICE_NOTIFY_WINDOW_HANDLE)
-            except Exception as e:
-                print(f"Power setting notification error: {e}")
-
-            try:
-                if _wtsapi32 is not None:
-                    _wtsapi32.WTSRegisterSessionNotification.argtypes = [
-                        wintypes.HWND, wintypes.DWORD]
-                    _wtsapi32.WTSRegisterSessionNotification.restype = wintypes.BOOL
-                    _wts_notified = bool(
-                        _wtsapi32.WTSRegisterSessionNotification(
-                            wintypes.HWND(hwnd), NOTIFY_FOR_THIS_SESSION))
-            except Exception as e:
-                print(f"Session notification error: {e}")
-
-            try:
-                user32 = _user32
-                user32.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int,
-                                                  ctypes.c_uint, ctypes.c_uint]
-                _hotkey_registered = bool(user32.RegisterHotKey(
-                    hwnd, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_D))
-            except Exception as e:
-                print(f"Hotkey registration error: {e}")
-
-            win32gui.PumpMessages()
-        except Exception as e:
-            print(f"Display watcher error: {e}")
-
-    threading.Thread(target=run, daemon=True).start()
 
 def _stop_display_watcher():
-    """Unregister watcher notifications and stop its message pump."""
-    global _watcher_hwnd, _power_notify_handle, _wts_notified
-    global _hotkey_registered
-    hwnd = _watcher_hwnd
-    if not hwnd:
-        return
-    if _hotkey_registered:
-        try:
-            _user32.UnregisterHotKey(wintypes.HWND(int(hwnd)), 1)
-        except Exception:
-            pass
-        _hotkey_registered = False
-    if _power_notify_handle:
-        try:
-            _user32.UnregisterPowerSettingNotification.argtypes = [ctypes.c_void_p]
-            _user32.UnregisterPowerSettingNotification.restype = wintypes.BOOL
-            _user32.UnregisterPowerSettingNotification(_power_notify_handle)
-        except Exception:
-            pass
-        _power_notify_handle = None
-    if _wts_notified and _wtsapi32 is not None:
-        try:
-            _wtsapi32.WTSUnRegisterSessionNotification.argtypes = [wintypes.HWND]
-            _wtsapi32.WTSUnRegisterSessionNotification.restype = wintypes.BOOL
-            _wtsapi32.WTSUnRegisterSessionNotification(wintypes.HWND(int(hwnd)))
-        except Exception:
-            pass
-        _wts_notified = False
-    try:
-        _user32.PostMessageW(wintypes.HWND(int(hwnd)), 0x0012, 0, 0)
-    except Exception:
-        pass
-    _watcher_hwnd = None
+    if _display_watcher is not None:
+        _display_watcher.stop()
+
 
 def _commit_user_mode():
     global preset_active, preset_snapshot, _state_revision
