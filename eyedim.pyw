@@ -145,6 +145,7 @@ from eyedim_ui.about import (
     fit_about_size,
     initial_about_position,
 )
+from eyedim_ui.about_dialog import AboutDialog
 from eyedim_ui.fonts import ui_font as _ui_font
 from eyedim_ui.images import PhotoCache
 from eyedim_ui.scale import ui_scale
@@ -667,7 +668,7 @@ def schedule_save():
     _save_requested.set()
 
 popup_window = None
-about_window = None
+about_dialog = None
 test_launcher_window = None
 _tray_icon_added = None
 _popup_close_job = None
@@ -952,7 +953,7 @@ def reset_dim_action(icon, item):
 def rebuild_open_windows():
     global _last_popup_close_at
     popup_was_open = (popup_window is not None) or _has_orphan_popup()
-    about_was_open = about_window is not None
+    about_was_open = about_dialog is not None and about_dialog.is_open()
     picker_was_open = color_picker_window is not None
 
     close_color_picker()
@@ -961,7 +962,7 @@ def rebuild_open_windows():
     close_about()
 
     if about_was_open:
-        _show_about_ui()
+        about_dialog.show()
     if popup_was_open:
         # This is an explicit rebuild, not a user toggle: bypass the
         # anti-double-click debounce and recreate the window immediately.
@@ -2385,13 +2386,8 @@ def close_popup():
     _destroy_orphan_popups()
 
 def close_about():
-    global about_window
-    if about_window:
-        try:
-            about_window.destroy()
-        except Exception:
-            pass
-        about_window = None
+    if about_dialog is not None:
+        about_dialog.close()
 
 def open_color_picker():
     ui_call(_show_color_picker_ui)
@@ -2932,34 +2928,7 @@ def _show_color_picker_ui():
     win.focus_force()
     _color_opened_at = time.monotonic()
 
-_qr_cache = None
-
-def show_about(icon=None, item=None):
-    ui_call(_show_about_ui)
-
-def _show_about_ui():
-    global about_window
-    if about_window is not None:
-        try:
-            about_window.focus_force()
-            return
-        except Exception:
-            about_window = None
-
-    scale = _ui_scale()
-    win = tk.Toplevel(root_window)
-    about_window = win
-    win.withdraw()
-    win.title(f"Eyedim {APP_VERSION}")
-    try:
-        win.iconbitmap(_resource_path("icon.ico"))
-    except Exception:
-        pass
-    win.geometry(f"{int(260 * scale)}x{int(304 * scale)}")
-    win.attributes("-topmost", True)
-    win.resizable(False, False)
-
-    win.update_idletasks()
+def _decorate_about(win):
     try:
         hwnd = _user32.GetParent(win.winfo_id())
         if not hwnd:
@@ -2971,93 +2940,27 @@ def _show_about_ui():
     except Exception:
         pass
 
-    screen_width = win.winfo_screenwidth()
-    screen_height = win.winfo_screenheight()
-    win.geometry(initial_about_position(scale, screen_width, screen_height))
+about_dialog = AboutDialog(
+    tk=tk,
+    translate=t,
+    version=APP_VERSION,
+    project_url=PROJECT_URL,
+    donate_url=DONATE_URL,
+    colors={
+        "panel": lambda: PANEL_BG,
+        "muted": lambda: MUTED_COLOR,
+        "accent": lambda: accent_color,
+        "accent_hover": lambda: ACCENT_HOVER,
+    },
+    scale=_ui_scale,
+    ui_call=ui_call,
+    resource_path=_resource_path,
+    decorate_window=_decorate_about,
+    root_provider=lambda: root_window,
+)
 
-    frame = tk.Frame(win, padx=int(12 * scale), pady=int(12 * scale), bg=PANEL_BG)
-    win.config(bg=PANEL_BG)
-    frame.pack(fill=tk.BOTH, expand=True)
-
-    tk.Label(frame, text=f"Eyedim {APP_VERSION}", font=("Segoe UI", 11, "bold"),
-             bg=PANEL_BG).pack(anchor="w")
-    tk.Label(frame, text=t("about_desc"), font=("Segoe UI", 8), fg=MUTED_COLOR,
-             bg=PANEL_BG, justify="left", wraplength=int(230 * scale)).pack(anchor="w", pady=(2, 6))
-    tk.Label(frame, text=t("about_author"), font=("Segoe UI", 8),
-             bg=PANEL_BG, justify="left").pack(anchor="w", pady=(0, 4))
-
-    site_row = tk.Frame(frame, bg=PANEL_BG)
-    site_row.pack(anchor="w", pady=(0, 4))
-    tk.Label(site_row, text=f"{t('about_site')}: ", font=("Segoe UI", 8),
-             fg=MUTED_COLOR, bg=PANEL_BG).pack(side="left")
-    site_link = tk.Label(site_row, text="proyarik.github.io/eyedim",
-                         font=("Segoe UI", 8, "underline"), fg=accent_color,
-                         bg=PANEL_BG, cursor="hand2")
-    site_link.pack(side="left")
-    site_link.bind("<Button-1>", lambda e: webbrowser.open(PROJECT_URL))
-    site_link.bind("<Enter>", lambda e: site_link.config(fg=ACCENT_HOVER))
-    site_link.bind("<Leave>", lambda e: site_link.config(fg=accent_color))
-
-    tk.Label(frame, text=t("about_license"), font=("Segoe UI", 7), fg=MUTED_COLOR,
-             bg=PANEL_BG, justify="left").pack(anchor="w", pady=(0, 6))
-    qr_target = (DONATE_URL if (DONATE_URL.startswith("http")
-                                and "your-donation-link" not in DONATE_URL)
-                 else PROJECT_URL)
-    tk.Label(frame, text=t("about_support"), font=("Segoe UI", 8, "bold"),
-             bg=PANEL_BG).pack(anchor="w", pady=(2, 2))
-    qr_lbl = tk.Label(frame, text="...", font=("Segoe UI", 7),
-                      fg=MUTED_COLOR, bg=PANEL_BG)
-    qr_lbl.pack()
-
-    def _fit_about():
-        if about_window is not win:
-            return
-        win.update_idletasks()
-        pw, ph = fit_about_size(
-            scale, win.winfo_reqwidth(), win.winfo_reqheight())
-        sw = win.winfo_screenwidth()
-        sh = win.winfo_screenheight()
-        win.geometry(center_geometry(pw, ph, sw, sh))
-
-    def show_qr(data):
-        if about_window is not win or qr_lbl is None:
-            return
-        try:
-            from PIL import ImageTk
-            qr_photo = ImageTk.PhotoImage(Image.open(io.BytesIO(data)))
-            qr_lbl.config(image=qr_photo, text="")
-            qr_lbl.image = qr_photo
-            _fit_about()
-        except Exception:
-            qr_lbl.config(text="[QR Code Loading Error]", fg="red")
-
-    def fetch_qr():
-        global _qr_cache
-        try:
-            qr_url = ("https://api.qrserver.com/v1/create-qr-code/?size=90x90&data="
-                      + urllib.parse.quote(qr_target))
-            with urllib.request.urlopen(qr_url, timeout=5) as response:
-                _qr_cache = response.read()
-        except Exception:
-            if qr_lbl is not None:
-                ui_call(lambda: about_window is win and
-                        qr_lbl.config(text="[QR Code Loading Error]", fg="red"))
-            return
-        ui_call(show_qr, _qr_cache)
-
-    if _qr_cache:
-        show_qr(_qr_cache)
-    else:
-        threading.Thread(target=fetch_qr, daemon=True).start()
-
-    def on_close():
-        global about_window
-        about_window = None
-        win.destroy()
-
-    win.protocol("WM_DELETE_WINDOW", on_close)
-    _fit_about()
-    win.deiconify()
+def show_about(icon=None, item=None):
+    ui_call(about_dialog.show)
 
 def _thumb_photo(diameter, color):
     key = ("thumb", diameter, color)
