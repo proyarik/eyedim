@@ -47,11 +47,12 @@
 | `679b6bb` | 3p: dim window Win32 helpers |
 | `f84c1a6` | 4o: `eyedim_app.py` + thin `eyedim.pyw` |
 | `c0ac1b3` | 4p: color-picker state/layout helpers |
+| `ab4cfd5` | 4q: panel-test patterns |
 
 Проверки на момент чекпоинта:
 
 - `python -m py_compile` всех модулей — OK.
-- `python -m unittest discover -s tests -p "test_*.py"` — **269/269 OK**.
+- `python -m unittest discover -s tests -p "test_*.py"` — **274/274 OK**.
 - `py_compile` всех модулей и `eyedim_ui/*.py` — OK.
 - PyInstaller `--onedir` собран; exe стартует, трей виден (smoke 2026-12-04 03:18).
 - PyInstaller `--onedir` собирается, все `eyedim_*` модули в архиве.
