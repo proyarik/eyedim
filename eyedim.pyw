@@ -147,7 +147,7 @@ from eyedim_ui.about import (
 )
 from eyedim_ui.about_dialog import AboutDialog
 from eyedim_ui.fonts import ui_font as _ui_font
-from eyedim_ui.images import PhotoCache
+from eyedim_ui.images import PhotoCache, tinted_icon
 from eyedim_ui.scale import ui_scale
 from eyedim_ui.labels import (
     target_name as _target_name_impl,
@@ -875,25 +875,18 @@ def _resource_path(rel):
     return os.path.join(base, rel)
 
 def _feather_photo(size, color=None):
-    from PIL import ImageColor
     size = max(8, int(round(size)))
     color = color or ICON_COLOR
     key = ("feather", size, color)
     cached = _feather_photo_cache.get(key)
     if cached is not None:
         return cached
-    try:
-        glyph = Image.open(_resource_path(os.path.join("assets", "feather.png"))).convert("RGBA")
-        glyph = glyph.resize((size, size), Image.Resampling.LANCZOS)
-        alpha = glyph.getchannel("A")
-        tint = Image.new("RGBA", (size, size), ImageColor.getrgb(color) + (255,))
-        tint.putalpha(alpha)
-        from PIL import ImageTk
-        photo = ImageTk.PhotoImage(tint)
-        _feather_photo_cache[key] = photo
-        return photo
-    except Exception:
+    photo = tinted_icon(
+        _resource_path(os.path.join("assets", "feather.png")), size, color)
+    if photo is None:
         return None
+    _feather_photo_cache[key] = photo
+    return photo
 
 def is_autostart_enabled():
     try:

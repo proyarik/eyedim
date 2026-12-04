@@ -2,11 +2,14 @@
 
 import os
 import sys
+import tempfile
 import unittest
+
+from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from eyedim_ui.images import PhotoCache  # noqa: E402
+from eyedim_ui.images import PhotoCache, tinted_icon  # noqa: E402
 
 
 class TestPhotoCache(unittest.TestCase):
@@ -63,6 +66,39 @@ class TestPhotoCache(unittest.TestCase):
         cache.clear()
         second = cache.photo(("a",), 2, 2, lambda d, s: None)
         self.assertIsNot(first, second)
+
+
+class TestTintedIcon(unittest.TestCase):
+    def _asset(self, tmp):
+        path = os.path.join(tmp, "feather.png")
+        img = Image.new("RGBA", (4, 4), (255, 255, 255, 128))
+        img.save(path)
+        return path
+
+    def test_tints_and_clamps_size(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._asset(tmp)
+            made = []
+            photo = tinted_icon(path, 2, "#ff0000",
+                                photo_factory=lambda img: made.append(img) or img)
+            self.assertIs(photo, made[0])
+            self.assertEqual(photo.size, (8, 8))
+            r, g, b, a = photo.getpixel((0, 0))
+            self.assertEqual((r, g, b), (255, 0, 0))
+            self.assertEqual(a, 128)
+
+    def test_missing_asset_returns_none(self):
+        self.assertIsNone(tinted_icon("missing.png", 16, "#ffffff",
+                                      photo_factory=lambda img: img))
+
+    def test_factory_error_returns_none(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._asset(tmp)
+
+            def boom(_img):
+                raise OSError("no tk")
+
+            self.assertIsNone(tinted_icon(path, 16, "#ffffff", boom))
 
 
 if __name__ == "__main__":

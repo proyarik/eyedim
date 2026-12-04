@@ -65,3 +65,22 @@ class PhotoCache:
     def clear(self) -> None:
         self._cache.clear()
         self._transient.clear()
+
+
+def tinted_icon(path: str, size, color, photo_factory=None):
+    """Tint an RGBA asset with a solid color, resized to ``size``."""
+    from PIL import ImageColor
+    size = max(8, int(round(size)))
+    try:
+        glyph = Image.open(path).convert("RGBA")
+        glyph = glyph.resize((size, size), Image.Resampling.LANCZOS)
+        alpha = glyph.getchannel("A")
+        tint = Image.new("RGBA", (size, size),
+                         ImageColor.getrgb(color) + (255,))
+        tint.putalpha(alpha)
+        if photo_factory is None:
+            from PIL import ImageTk
+            return ImageTk.PhotoImage(tint)
+        return photo_factory(tint)
+    except Exception:
+        return None
