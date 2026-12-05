@@ -107,9 +107,11 @@
 - Запущенных Eyedim нет.
 - Яркость 16/16; гамма нейтральна.
 - Рабочее дерево git чистое, кроме untracked `test/`.
-- Push не делался; тег `v2.3.19` указывает на `7d6c835`.
-- `release-v2.3.19/eyedim.exe` + zip пересобраны из текущего дерева;
-  SHA256 `1994D51FAD256A091B7950AB3C2D8B70F7ECBCC65A4047B619D03DAC921CA94B`,
+- GitHub: `main` = `7f48e4e`, tag `v2.3.19` = `7d6c835`; release
+  https://github.com/proyarik/eyedim/releases/tag/v2.3.19 published,
+  asset `eyedim.exe` SHA256
+  `8FC666460742A54CA8D436E29142437390FCE9769C00B5062C1A5DF9B3B7079A`.
+- `release-v2.3.19/eyedim.exe` + zip пересобраны локально;
   exe smoke 2026-12-04 10:42.
 - Objective завершён; shutdown выполняется после финального коммита.
 

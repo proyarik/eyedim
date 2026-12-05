@@ -59,7 +59,9 @@ popup, слайдеры, цвета/изображения, layout/scale/fonts).
   exe smoke 10:42.
 - Документация: `docs/architecture/monitor-state-refactor.md`,
   `docs/architecture/REFACTOR-STATUS.md`.
-- Git: рабочее дерево чистое, кроме untracked `test/`; push не делался.
+- Git: `main` and tag `v2.3.19` pushed; GitHub release
+  https://github.com/proyarik/eyedim/releases/tag/v2.3.19 published;
+  рабочее дерево чистое, кроме untracked `test/`.
 
 ## Финальная уборка
 
