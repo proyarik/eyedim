@@ -7,6 +7,7 @@ Small Windows utility to control display **brightness**, **night light**, **cont
 ## Features
 
 - Brightness control across monitors (DDC/CI + WMI, with smooth transitions and tray mouse-wheel control at 5% per notch)
+- Input source switching straight from the popup: each monitor icon shows its active port (VGA/HDMI/DisplayPort) and clicking the badge opens a port picker; the switch is sent over DDC/CI (VCP 0x60), confirmed by reading the value back, and automatically reverted to the previous port if the monitor does not confirm the new one within 5 seconds
 - Night light (warm color temperature) and contrast adjustment via gamma ramp
 - Software dimming layer down to near-black on any monitor, including panels where DDC/CI or gamma ramps are unavailable; `Ctrl+Alt+D` or the tray menu resets it instantly
 - Per-monitor targeting: all adjustments apply to every display by default; click a display on the popup mini-map to adjust only that one (the choice is remembered), click the linked-monitors icon on the right to go back to "all monitors". If the displays differ, "all monitors" shows the maximum value marked with `≈`, and moving a slider applies that value to every display
@@ -26,7 +27,7 @@ Small Windows utility to control display **brightness**, **night light**, **cont
 
 [![Download eyedim.exe](https://img.shields.io/badge/Download-eyedim.exe-brightgreen?style=for-the-badge&logo=windows)](https://github.com/proyarik/eyedim/releases/latest)
 
-Latest version: **v2.3.19** (standalone `.exe` is around ~20 MB because it bundles the Python runtime and required libraries).
+Latest version: **v2.4.1** (standalone `.exe` is around ~20 MB because it bundles the Python runtime and required libraries).
 
 ## Installation
 
@@ -46,11 +47,23 @@ python eyedim.pyw
 
 The app starts in the system tray. Left-click the tray icon to open the settings popup, or hover over it and scroll the mouse wheel to adjust brightness.
 
+> **Input source switching** uses DDC/CI (VCP 0x60), so it must be enabled in
+> the monitor's own menu. Each monitor icon in the popup shows its active port
+> — click the badge (or right-click the icon) to pick another input. If the
+> monitor does not confirm the new input within 5 seconds (the link dropped or
+> it ignored the command), Eyedim writes the previous port back and reports it.
+> A monitor that keeps its link and DDC alive on an inactive input (iiyama
+> PL2492H does) still reports the switch even when that input has no signal, so
+> a dark-but-confirmed switch cannot be detected automatically: switch back
+> with the same badge. Port codes are vendor-specific (iiyama uses 0x04 for
+> HDMI instead of the standard 0x11), so unknown models fall back to the
+> standard codes and show unrecognised ones as `0xNN`.
+
 > The app modules next to `eyedim.pyw` (`eyedim_app.py`, `eyedim_core.py`,
-> `eyedim_monitors.py`, `eyedim_refresh.py`, `eyedim_state.py`,
-> `eyedim_settings.py`, `eyedim_gamma.py`, `eyedim_brightness.py`,
-> `eyedim_winapi.py`, `eyedim_watcher.py`, `eyedim_dimming.py`,
-> `eyedim_tray.py`, `eyedim_ui/`)
+> `eyedim_monitors.py`, `eyedim_ddc.py`, `eyedim_refresh.py`,
+> `eyedim_state.py`, `eyedim_settings.py`, `eyedim_gamma.py`,
+> `eyedim_brightness.py`, `eyedim_winapi.py`, `eyedim_watcher.py`,
+> `eyedim_dimming.py`, `eyedim_tray.py`, `eyedim_ui/`)
 > must remain in the same folder when running from source. `eyedim.pyw` is a
 > thin entry point that calls `eyedim_app.main()`; importing `eyedim_app` does
 > not start Tk or the tray. PyInstaller bundles the modules automatically.
@@ -65,6 +78,7 @@ monitors keep their settings in `config.json`.
 Pure modules:
 
 - `eyedim_monitors.py` — Win32 enumeration + SBC index mapping;
+- `eyedim_ddc.py` — DDC/CI input-source switching (VCP 0x60): port tables, one-shot write with read-back verification;
 - `eyedim_refresh.py` — `plan_refresh` for added/removed/offline monitors;
 - `eyedim_settings.py` — config paths, load and atomic JSON write;
 - `eyedim_gamma.py` — gamma ramp application with injectable `GammaApi`;
@@ -88,8 +102,8 @@ See `docs/architecture/monitor-state-refactor.md` for the design,
 python -m unittest discover -s tests -p "test_*.py" -v
 ```
 
-The suite currently has 333 tests (pure state/refresh/enumerate/settings/
-gamma/brightness/winapi/dimming/watcher/UI/tray helpers plus entry-point smoke tests and fakes). On Windows you can also run
+The suite currently has 384 tests (pure state/refresh/enumerate/settings/
+gamma/brightness/winapi/dimming/ddc/watcher/UI/tray helpers plus entry-point smoke tests and fakes). On Windows you can also run
 `tests\run-tests.ps1`; CI runs the same commands on `windows-latest`.
 
 ## Building a standalone .exe

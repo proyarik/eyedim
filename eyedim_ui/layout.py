@@ -80,6 +80,42 @@ def box_key_at(boxes, x: float, y: float):
     return None
 
 
+def port_chip_boxes(boxes, canvas_h: float, chip_h: float = 11.0,
+                    gap: float = 2.0, inset: float = 2.0,
+                    min_icon_h: float = 16.0):
+    """Return one port badge rectangle under every monitor box.
+
+    The badges are all-or-nothing: when the layout leaves no room under even
+    one monitor (stacked or 3+ displays), an empty list is returned and the
+    mini-map keeps its current look.  Input switching then stays available
+    through the right-click menu.
+    """
+    chips = []
+    for monitor, x0, y0, x1, y1 in boxes:
+        if (y1 - y0) < min_icon_h:
+            return []
+        top = y1 + gap
+        if top + chip_h > canvas_h - 1.0:
+            return []
+        chips.append((monitor, x0 + inset, top, x1 - inset, top + chip_h))
+    return chips
+
+
+def mini_map_target(boxes, chips, x: float, y: float):
+    """Hit-test the mini-map: ``("chip"|"monitor", key)`` or ``None``.
+
+    Port badges sit just below their monitor box and must win over the
+    monitor hit box for clicks on their shared edge.
+    """
+    for monitor, x0, y0, x1, y1 in chips:
+        if x0 <= x <= x1 and y0 <= y <= y1:
+            return ("chip", monitor["key"])
+    for monitor, x0, y0, x1, y1 in boxes:
+        if x0 <= x <= x1 and y0 <= y <= y1:
+            return ("monitor", monitor["key"])
+    return None
+
+
 def popup_position(pw: int, ph: int, icon, work_area, scale: float = 1.0):
     """Place the popup next to the tray icon or in the work-area corner.
 

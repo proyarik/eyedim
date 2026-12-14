@@ -1,6 +1,9 @@
-﻿"""Popup window construction (phase 4)."""
+"""Popup window construction (phase 4)."""
 
 from __future__ import annotations
+
+from eyedim_ddc import input_options, short_label
+from eyedim_ui.layout import port_chip_boxes
 
 
 def show_popup_ui(app):
@@ -48,12 +51,14 @@ def show_popup_ui(app):
 
     head = app.tk.Frame(frame, bg=app.PANEL_BG)
     head.grid(row=0, column=0, columnspan=4, sticky="ew", pady=(0, int(4 * scale)))
+    app.popup_head_ref = head
 
     app.mini_map_canvas_ref = app.tk.Canvas(head, width=int(app.MINI_W * scale),
                                     height=int(app.MINI_H * scale), bg=app.PANEL_BG,
                                     highlightthickness=0, cursor="hand2")
     app.mini_map_canvas_ref.pack(side="left")
     app.mini_map_canvas_ref.bind("<Button-1>", app._on_map_click)
+    app.mini_map_canvas_ref.bind("<Button-3>", app._on_map_right_click)
     app.mini_map_canvas_ref.bind("<Motion>", app._on_map_motion)
     app.mini_map_canvas_ref.bind("<Leave>", app._on_map_leave)
 
@@ -248,6 +253,10 @@ def show_popup_ui(app):
 
     app._refresh_target_ui()
     app.update_popup_labels_and_sliders()
+    try:
+        app._schedule_input_read(min_interval=5.0)
+    except Exception:
+        pass
     app._popup_opened_at = app.time.monotonic()
     win.focus_force()
     app._raise_popup_above_dim()
@@ -263,6 +272,16 @@ def close_popup(app):
     app._cancel_mouse_watch()
     app._last_popup_close_at = app.time.monotonic()
     app._hide_tooltip()
+    try:
+        app._cancel_mini_tooltip()
+    except Exception:
+        pass
+    try:
+        close_input_panel(app, redraw=False)
+    except Exception:
+        pass
+    app.popup_head_ref = None
+    app._mini_chip_hover_key = None
     app.close_color_picker()
     app._hide_monitor_outline()
     app._mini_hover_key = None
@@ -456,6 +475,35 @@ def _start_mouse_watch(app):
 
 
 
+def monitor_input_code(app, key):
+    monitor = app.state.monitors.get(key)
+    return monitor.input_source if monitor is not None else None
+
+
+def draw_port_chip(app, canvas, monitor, chip, active):
+    """Draw the port badge under one monitor icon."""
+    _, x0, y0, x1, y1 = chip
+    try:
+        key = monitor["key"]
+        hover = (app._mini_chip_hover_key == key) and not active
+        busy = bool(app._input_switch_busy.is_set()) and (
+            app._input_switch_key == key)
+        if active:
+            bg = app.ACCENT_SOFT_HOVER if hover else app.ACCENT_SOFT
+            fg = app.accent_color
+        else:
+            bg = app.BTN_BG_HOVER if hover else app.BTN_BG
+            fg = app.TEXT_COLOR
+        radius = max(2, int(round(4 * app._ui_scale())))
+        app._canvas_round_rect(canvas, x0, y0, x1, y1, radius, bg)
+        label = "…" if busy else short_label(
+            monitor_input_code(app, key), monitor.get("iface", ""))
+        canvas.create_text((x0 + x1) / 2.0, (y0 + y1) / 2.0, text=label,
+                           fill=fg, font=("Segoe UI", 6), anchor="center")
+    except Exception:
+        pass
+
+
 def draw_mini_map(app, canvas=None, width=None, height=None):
     c = canvas if canvas is not None else app.mini_map_canvas_ref
     if c is None:
@@ -468,7 +516,15 @@ def draw_mini_map(app, canvas=None, width=None, height=None):
             cw, ch = int(app.MINI_W * s), int(app.MINI_H * s)
         c.delete("all")
         app._mini_hit_boxes = []
-        for m, x0, y0, x1, y1 in app._mini_map_boxes(cw, ch):
+        app._mini_chip_boxes = []
+        s = app._ui_scale()
+        boxes = app._mini_map_boxes(cw, ch)
+        chips = port_chip_boxes(
+            boxes, ch, chip_h=11.0 * s, gap=2.0 * s, inset=2.0 * s,
+            min_icon_h=16.0 * s)
+        chip_by_key = {m["key"]: (m, x0, y0, x1, y1)
+                       for m, x0, y0, x1, y1 in chips}
+        for m, x0, y0, x1, y1 in boxes:
             active = (app.state.target == "all" or app.state.target == m["key"])
             hover = (app._mini_hover_key == m["key"]) and not active
             bw = max(1, int(round(x1 - x0)))
@@ -477,12 +533,191 @@ def draw_mini_map(app, canvas=None, width=None, height=None):
             c.create_image(round(x0), round(y0), image=photo,
                            anchor="nw", tags=("mon", m["key"]))
             app._mini_hit_boxes.append((m, x0, y0, x1, y1))
+            chip = chip_by_key.get(m["key"])
+            if chip is not None:
+                draw_port_chip(app, c, m, chip, active)
+                app._mini_chip_boxes.append(chip)
     except Exception:
         pass
 
 
+def _panel_status(app, text, error=False):
+    label = getattr(app, "_input_panel_status", None)
+    if label is None:
+        return
+    try:
+        label.config(text=text or "",
+                     fg=app.ERROR_COLOR if error else app.MUTED_COLOR)
+    except Exception:
+        pass
+
+
+def _chip_paint(app, chip):
+    canvas = chip.get("canvas")
+    if canvas is None:
+        return
+    try:
+        w = max(1, canvas.winfo_width())
+        h = max(1, canvas.winfo_height())
+        canvas.delete("all")
+        hover = bool(chip.get("hover"))
+        busy = bool(getattr(app, "_input_panel_busy", False))
+        if chip.get("active"):
+            bg = app.ACCENT_SOFT_HOVER if hover else app.ACCENT_SOFT
+            fg = app.accent_color
+        else:
+            bg = app.BTN_BG_HOVER if hover else app.BTN_BG
+            fg = app.MUTED_COLOR if busy else app.TEXT_COLOR
+        app.draw_round_rect(canvas, w, h, bg)
+        canvas.create_text(w / 2.0, h / 2.0, text=chip["label"], fill=fg,
+                           font=("Segoe UI", 7), anchor="center")
+    except Exception:
+        pass
+
+
+def _chip_hover(app, chip, hover):
+    chip["hover"] = hover
+    _chip_paint(app, chip)
+
+
+def _chip_click(app, chip):
+    if getattr(app, "_input_panel_busy", False):
+        return
+    if chip.get("active"):
+        app._close_input_panel()
+        return
+    app._input_panel_choose(chip["code"])
+
+
+def input_panel_open(app):
+    return getattr(app, "_input_panel_key", None) is not None
+
+
+def input_panel_set_busy(app, busy):
+    app._input_panel_busy = bool(busy)
+    if busy:
+        _panel_status(app, app.t("input_switching"))
+    for chip in app._input_panel_chips:
+        _chip_paint(app, chip)
+
+
+def input_panel_show_error(app, text):
+    _panel_status(app, text, error=True)
+
+
+def input_panel_show_success(app, label):
+    _panel_status(app, app.t("input_switched").format(label))
+    try:
+        app.root_window.after(800, app._close_input_panel)
+    except Exception:
+        pass
+
+
+def close_input_panel(app, redraw=True):
+    panel = getattr(app, "_input_panel_ref", None)
+    app._input_panel_ref = None
+    app._input_panel_key = None
+    app._input_panel_chips = []
+    app._input_panel_status = None
+    app._input_panel_busy = False
+    if panel is not None:
+        try:
+            panel.destroy()
+        except Exception:
+            pass
+    if redraw:
+        try:
+            if getattr(app, "mini_map_canvas_ref", None) is not None:
+                app._draw_mini_map()
+        except Exception:
+            pass
+
+
+def show_input_panel(app, key):
+    """Swap the popup header for a per-monitor port chooser."""
+    head = getattr(app, "popup_head_ref", None)
+    if head is None or getattr(app, "popup_window", None) is None:
+        return
+    monitor = app.state.monitors.get(key)
+    meta = app.MONITOR_BY_KEY.get(key) or {}
+    if monitor is None or not monitor.online or not meta.get("hmon"):
+        return
+    close_input_panel(app, redraw=False)
+    try:
+        scale = app._ui_scale()
+        options = input_options(meta.get("iface", ""), monitor.input_source)
+        panel = app.tk.Frame(head, bg=app.PANEL_BG)
+        panel.place(x=0, y=0, relwidth=1, relheight=1)
+        panel.lift()
+
+        top = app.tk.Frame(panel, bg=app.PANEL_BG)
+        top.pack(fill="x", padx=int(2 * scale), pady=(int(2 * scale), 0))
+        back = app.tk.Canvas(top, width=int(18 * scale),
+                             height=int(18 * scale), bg=app.PANEL_BG,
+                             highlightthickness=0, cursor="hand2")
+        back.pack(side="left")
+        back.create_text(int(9 * scale), int(9 * scale), text="\u2039",
+                         fill=app.TEXT_COLOR, font=("Segoe UI", 12, "bold"))
+        back.bind("<Button-1>", lambda e: app._close_input_panel())
+        app.tk.Label(
+            top,
+            text=app.t("input_panel_title").format(meta.get("index", 0) + 1),
+            font=("Segoe UI", 8, "bold"), fg=app.TEXT_COLOR, bg=app.PANEL_BG,
+            anchor="w").pack(side="left")
+
+        chips = app.tk.Frame(panel, bg=app.PANEL_BG)
+        chips.pack(fill="x", padx=(int(2 * scale), int(2 * scale)),
+                   pady=(int(1 * scale), 0))
+        app._input_panel_chips = []
+        compact = len(options) > 4
+        for column in range(len(options)):
+            chips.columnconfigure(column, weight=1, uniform="port")
+        for column, option in enumerate(options):
+            canvas = app.tk.Canvas(chips, height=int(17 * scale),
+                                   bg=app.PANEL_BG, highlightthickness=0,
+                                   cursor="hand2")
+            canvas.grid(row=0, column=column, sticky="ew",
+                        padx=(int(3 * scale), 0) if column else (0, 0))
+            label = (short_label(option.code, meta.get("iface", ""))
+                     if compact else option.label)
+            chip = {
+                "code": option.code,
+                "label": label,
+                "canvas": canvas,
+                "active": monitor.input_source == option.code,
+                "hover": False,
+            }
+            canvas.bind("<Configure>", lambda e, c=chip: _chip_paint(app, c))
+            canvas.bind("<Enter>", lambda e, c=chip: _chip_hover(app, c, True))
+            canvas.bind("<Leave>", lambda e, c=chip: _chip_hover(app, c, False))
+            canvas.bind("<Button-1>", lambda e, c=chip: _chip_click(app, c))
+            app._input_panel_chips.append(chip)
+
+        status = app.tk.Label(panel, text="", font=("Segoe UI", 7),
+                              fg=app.MUTED_COLOR, bg=app.PANEL_BG, anchor="w")
+        status.pack(fill="x", padx=(int(6 * scale), 0))
+        app._input_panel_status = status
+        app._input_panel_busy = False
+        app._input_panel_ref = panel
+        app._input_panel_key = key
+        for chip in app._input_panel_chips:
+            panel.after_idle(lambda c=chip: _chip_paint(app, c))
+    except Exception:
+        app._input_panel_ref = None
+        app._input_panel_key = None
+        app._input_panel_chips = []
+        app._input_panel_status = None
+        try:
+            app._tray_debug("input panel failed")
+        except Exception:
+            pass
+
+
 def popup_key(app, event):
     if event.keysym == "Escape":
+        if getattr(app, "_input_panel_key", None) is not None:
+            app._close_input_panel()
+            return "break"
         app.close_popup()
         return "break"
     if event.keysym.lower() == "q" and (event.state & 0x4) and (event.state & 0x1):

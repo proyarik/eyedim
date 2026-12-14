@@ -35,6 +35,19 @@ def valid_original_brightness(value):
     return None
 
 
+def valid_input_code(value):
+    """Return a DDC/CI VCP input-source code (0..255), or None.
+
+    Monitor input codes are single bytes (VCP 0x60); anything else would be
+    sent to the monitor as an invalid command, so it is rejected up front.
+    """
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    if 0 <= value <= 255:
+        return value
+    return None
+
+
 def monitor_gamma_pair(values, show_contrast):
     """Return (night_light, contrast) for one monitor's stored values."""
     contrast = values[2] if show_contrast else 50

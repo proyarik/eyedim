@@ -12,6 +12,7 @@ from eyedim_ui.popup import (  # noqa: E402
     _popup_autoclose_check,
     _popup_watch_check,
     close_popup,
+    input_panel_open,
     popup_key,
 )
 
@@ -76,6 +77,7 @@ class FakeApp:
         self._mouse_watch_job = None
         self._mouse_watch_armed = True
         self._mouse_was_down = False
+        self._input_panel_key = None
         self.color_picker_dialog = None
         self.root_window = FakeRoot()
         self._user32 = FakeUser32()
@@ -153,6 +155,7 @@ class TestClosePopup(unittest.TestCase):
         for name in ("brightness_slider_ref", "night_slider_ref",
                      "contrast_slider_ref", "dim_slider_ref",
                      "mini_map_canvas_ref", "target_name_ref",
+                     "popup_head_ref", "_input_panel_key",
                      "_popup_refresh_ref", "_popup_icons_ref"):
             self.assertIsNone(getattr(app, name), name)
         self.assertIn("picker", app.calls)
@@ -210,6 +213,14 @@ class TestPopupKey(unittest.TestCase):
         app.quit_app = lambda *a: app.quiet.append(a)
         return app
 
+    def test_escape_closes_input_panel_first(self):
+        app = self._app()
+        app._input_panel_key = "a"
+        app._close_input_panel = lambda: app.calls.append("close_panel")
+        self.assertEqual(popup_key(app, self.Event("Escape")), "break")
+        self.assertIn("close_panel", app.calls)
+        self.assertNotIn("close_popup", app.calls)
+
     def test_escape_closes(self):
         app = self._app()
         self.assertEqual(popup_key(app, self.Event("Escape")), "break")
@@ -229,6 +240,14 @@ class TestPopupKey(unittest.TestCase):
         app = self._app()
         self.assertEqual(popup_key(app, self.Event("2")), "break")
         self.assertEqual(app.targets, ["b"])
+
+
+class TestInputPanelState(unittest.TestCase):
+    def test_open_flag(self):
+        app = FakeApp()
+        self.assertFalse(input_panel_open(app))
+        app._input_panel_key = "a"
+        self.assertTrue(input_panel_open(app))
 
 
 if __name__ == "__main__":

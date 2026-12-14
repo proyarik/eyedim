@@ -11,7 +11,7 @@ from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 
-from eyedim_core import valid_original_brightness
+from eyedim_core import valid_input_code, valid_original_brightness
 
 DEFAULT_VALUES: tuple[int, int, int] = (80, 10, 50)
 Rect = tuple[int, int, int, int]
@@ -75,6 +75,7 @@ class MonitorState:
     dim: int = 0
     original_brightness: int | None = None
     last_applied_brightness: int | None = None
+    input_source: int | None = None
     online: bool = True
     order: int = 0
 
@@ -83,6 +84,7 @@ class MonitorState:
                    values: Sequence[int], dim: int = 0,
                    original: int | None = None,
                    last_applied: int | None = None,
+                   input_source: int | None = None,
                    order: int = 0, online: bool = True) -> "MonitorState":
         entry = entry if isinstance(entry, Mapping) else {}
         raw_idx = entry.get("sbc_index")
@@ -111,6 +113,7 @@ class MonitorState:
             dim=_clamp(dim, 0),
             original_brightness=original,
             last_applied_brightness=last_applied,
+            input_source=valid_input_code(input_source),
             online=online,
             order=order,
         )
@@ -305,6 +308,8 @@ class AppState:
                 original=original,
                 last_applied=bootstrap_last_applied(
                     current, saved_last.get(key)),
+                input_source=(record.get("input_source")
+                              if isinstance(record, Mapping) else None),
                 order=pos,
             )
         # Monitors known from config but absent from this enumeration stay
@@ -323,6 +328,7 @@ class AppState:
                 original=valid_original_brightness(saved_original(key, None)),
                 last_applied=valid_original_brightness(
                     saved_last.get(key)),
+                input_source=record.get("input_source"),
                 order=len(state.order),
                 online=False,
             )
@@ -346,14 +352,20 @@ class AppState:
                   preset_active: bool | None = None) -> dict[str, Any]:
         prefs = dict(preferences or {})
         active = self.preset_active if preset_active is None else preset_active
+
+        def record(m: "MonitorState") -> dict[str, Any]:
+            entry: dict[str, Any] = {"name": m.name, "values": list(m.values)}
+            if m.input_source is not None:
+                entry["input_source"] = m.input_source
+            return entry
+
         data: dict[str, Any] = {
             "mode": "default" if active else "user",
             "target": self.target,
             "all": list(self.all_values),
             "user": list(self.all_values),
             "monitors": {
-                key: {"name": m.name, "values": list(m.values)}
-                for key, m in self.monitors.items()
+                key: record(m) for key, m in self.monitors.items()
             },
             "dim_all": int(self.dim_all),
             "dim_monitors": {key: int(m.dim)

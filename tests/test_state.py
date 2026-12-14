@@ -539,5 +539,53 @@ class TestToConfig(unittest.TestCase):
             state.to_config(preset_active=True)["mode"], "default")
 
 
+class TestInputSourceState(unittest.TestCase):
+    def test_from_entry_accepts_input_source(self):
+        m = MonitorState.from_entry(mon("a"), values=[1, 2, 3],
+                                    input_source=0x11)
+        self.assertEqual(m.input_source, 0x11)
+        m = MonitorState.from_entry(mon("a"), values=[1, 2, 3],
+                                    input_source="x")
+        self.assertIsNone(m.input_source)
+
+    def test_online_monitor_reads_saved_input(self):
+        state = AppState.from_config(
+            {"monitors": {"a": {"values": [10, 11, 12],
+                                "input_source": 0x0F}}},
+            [mon("a")], current_brightness={})
+        self.assertEqual(state.monitors["a"].input_source, 0x0F)
+
+    def test_offline_monitor_keeps_saved_input(self):
+        state = AppState.from_config(
+            {"monitors": {"a": {"values": [10, 11, 12],
+                                "input_source": 0x04}}},
+            [], current_brightness={})
+        self.assertFalse(state.monitors["a"].online)
+        self.assertEqual(state.monitors["a"].input_source, 0x04)
+
+    def test_invalid_input_codes_are_dropped(self):
+        for value in ("hdmi", True, 300, -1):
+            state = AppState.from_config(
+                {"monitors": {"a": {"input_source": value}}},
+                [mon("a")], current_brightness={})
+            self.assertIsNone(state.monitors["a"].input_source, value)
+
+    def test_to_config_omits_unknown_and_keeps_known(self):
+        state = AppState.from_config({}, [mon("a")], current_brightness={})
+        self.assertNotIn("input_source", state.to_config()["monitors"]["a"])
+        state.monitors["a"].input_source = 0x0F
+        self.assertEqual(
+            state.to_config()["monitors"]["a"]["input_source"], 0x0F)
+
+    def test_roundtrip(self):
+        state = AppState.from_config(
+            {"monitors": {"a": {"values": [10, 11, 12],
+                                "input_source": 0x0F}}},
+            [mon("a")], current_brightness={})
+        again = AppState.from_config(
+            state.to_config(), [mon("a")], current_brightness={})
+        self.assertEqual(again.monitors["a"].input_source, 0x0F)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -9,9 +9,11 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from eyedim_ui.layout import (  # noqa: E402
     box_key_at,
     mini_map_boxes,
+    mini_map_target,
     monitor_position_text,
     order_panel_rects,
     popup_position,
+    port_chip_boxes,
 )
 
 
@@ -132,6 +134,52 @@ class TestPanelRects(unittest.TestCase):
     def test_cursor_outside_keeps_order(self):
         self.assertEqual(order_panel_rects(self.RECTS, (999, 999)),
                          self.RECTS)
+
+
+class TestPortChips(unittest.TestCase):
+    def test_side_by_side_monitors_get_chips(self):
+        monitors = [monitor("a", (0, 0, 1920, 1080)),
+                    monitor("b", (1920, 0, 3840, 1080))]
+        boxes = mini_map_boxes(monitors, 84, 54)
+        chips = port_chip_boxes(boxes, 54)
+        self.assertEqual([chip[0]["key"] for chip in chips], ["a", "b"])
+        for chip, box in zip(chips, boxes):
+            self.assertAlmostEqual(chip[1], box[1] + 2.0)
+            self.assertAlmostEqual(chip[3], box[3] - 2.0)
+            self.assertGreaterEqual(chip[2], box[4])
+            self.assertLessEqual(chip[4], 54)
+
+    def test_stacked_monitors_have_no_room(self):
+        monitors = [monitor("a", (0, 0, 1920, 1080)),
+                    monitor("b", (0, 1080, 1920, 2160))]
+        boxes = mini_map_boxes(monitors, 84, 54)
+        self.assertEqual(port_chip_boxes(boxes, 54), [])
+
+    def test_three_monitors_grid_has_no_room(self):
+        monitors = [monitor("a", (0, 0, 100, 100)),
+                    monitor("b", (100, 0, 200, 100)),
+                    monitor("c", (200, 0, 300, 100))]
+        boxes = mini_map_boxes(monitors, 84, 54)
+        self.assertEqual(port_chip_boxes(boxes, 54), [])
+
+    def test_small_canvas_has_no_room(self):
+        boxes = mini_map_boxes([monitor("a", (0, 0, 1920, 1080))], 84, 20)
+        self.assertEqual(port_chip_boxes(boxes, 20), [])
+
+    def test_mini_map_target_prefers_chip(self):
+        boxes = [({"key": "a"}, 0, 0, 10, 10)]
+        chips = [({"key": "a"}, 0, 9, 10, 14)]
+        self.assertEqual(mini_map_target(boxes, chips, 5, 9),
+                         ("chip", "a"))
+        self.assertEqual(mini_map_target(boxes, chips, 5, 5),
+                         ("monitor", "a"))
+        self.assertEqual(mini_map_target(boxes, chips, 5, 12),
+                         ("chip", "a"))
+
+    def test_mini_map_target_outside(self):
+        self.assertIsNone(mini_map_target([], [], 5, 5))
+        self.assertIsNone(mini_map_target(
+            [({"key": "a"}, 0, 0, 10, 10)], [], 50, 50))
 
 
 if __name__ == "__main__":

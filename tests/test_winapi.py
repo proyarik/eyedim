@@ -11,10 +11,12 @@ from eyedim_core import build_gamma_ramp  # noqa: E402
 from eyedim_winapi import (  # noqa: E402
     PHYSICAL_MONITOR,
     VCP_BRIGHTNESS,
+    VCP_INPUT_SOURCE,
     Win32GammaApi,
     dim_root_hwnd,
     init_dxva2,
     make_click_through,
+    open_physical_monitor,
     sample_cursor_rgb,
 )
 
@@ -95,6 +97,7 @@ class FakeDxva2:
         self.GetNumberOfPhysicalMonitorsFromHMONITOR = FakeFunction()
         self.GetPhysicalMonitorsFromHMONITOR = FakeFunction()
         self.SetVCPFeature = FakeFunction()
+        self.GetVCPFeatureAndVCPFeatureReply = FakeFunction()
         self.DestroyPhysicalMonitor = FakeFunction()
 
 
@@ -107,8 +110,13 @@ class TestDxva2Init(unittest.TestCase):
         self.assertIsNotNone(dxva2.GetPhysicalMonitorsFromHMONITOR.argtypes)
         self.assertEqual(len(dxva2.SetVCPFeature.argtypes), 3)
         self.assertIs(dxva2.SetVCPFeature.restype, wintypes.BOOL)
+        self.assertEqual(
+            len(dxva2.GetVCPFeatureAndVCPFeatureReply.argtypes), 5)
+        self.assertIs(dxva2.GetVCPFeatureAndVCPFeatureReply.restype,
+                      wintypes.BOOL)
         self.assertEqual(len(dxva2.DestroyPhysicalMonitor.argtypes), 1)
         self.assertEqual(VCP_BRIGHTNESS, 0x10)
+        self.assertEqual(VCP_INPUT_SOURCE, 0x60)
         self.assertEqual(PHYSICAL_MONITOR._fields_[0][0], "handle")
 
     def test_none_is_noop(self):
@@ -123,6 +131,48 @@ class TestDxva2Init(unittest.TestCase):
         logged = []
         init_dxva2(Broken(), logged.append)
         self.assertTrue(logged)
+
+
+class FakePhysicalDxva2:
+    def __init__(self, count=1, count_ok=True, get_ok=True):
+        self.count = count
+        self.count_ok = count_ok
+        self.get_ok = get_ok
+
+    def GetNumberOfPhysicalMonitorsFromHMONITOR(self, hmon, ref):
+        if not self.count_ok:
+            return 0
+        ref._obj.value = self.count
+        return 1
+
+    def GetPhysicalMonitorsFromHMONITOR(self, hmon, count, arr):
+        if not self.get_ok:
+            return 0
+        arr[0].handle = 7
+        return 1
+
+
+class TestOpenPhysicalMonitor(unittest.TestCase):
+    def test_returns_handle(self):
+        self.assertEqual(open_physical_monitor(FakePhysicalDxva2(), 123), 7)
+
+    def test_zero_physical_monitors(self):
+        self.assertIsNone(open_physical_monitor(FakePhysicalDxva2(count=0), 1))
+
+    def test_multiple_physical_monitors_rejected(self):
+        self.assertIsNone(open_physical_monitor(FakePhysicalDxva2(count=2), 1))
+
+    def test_count_failure(self):
+        self.assertIsNone(
+            open_physical_monitor(FakePhysicalDxva2(count_ok=False), 1))
+
+    def test_open_failure(self):
+        self.assertIsNone(
+            open_physical_monitor(FakePhysicalDxva2(get_ok=False), 1))
+
+    def test_missing_dxva2_or_hmon(self):
+        self.assertIsNone(open_physical_monitor(None, 1))
+        self.assertIsNone(open_physical_monitor(FakePhysicalDxva2(), 0))
 
 
 class FakeWindow:

@@ -10,6 +10,7 @@ import ctypes
 from ctypes import wintypes
 
 VCP_BRIGHTNESS = 0x10
+VCP_INPUT_SOURCE = 0x60
 
 
 class PHYSICAL_MONITOR(ctypes.Structure):
@@ -32,11 +33,40 @@ def init_dxva2(dxva2, logger=None) -> None:
         dxva2.SetVCPFeature.argtypes = [
             wintypes.HANDLE, wintypes.BYTE, wintypes.DWORD]
         dxva2.SetVCPFeature.restype = wintypes.BOOL
+        dxva2.GetVCPFeatureAndVCPFeatureReply.argtypes = [
+            wintypes.HANDLE, wintypes.BYTE, ctypes.POINTER(ctypes.c_uint),
+            ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD)]
+        dxva2.GetVCPFeatureAndVCPFeatureReply.restype = wintypes.BOOL
         dxva2.DestroyPhysicalMonitor.argtypes = [wintypes.HANDLE]
         dxva2.DestroyPhysicalMonitor.restype = wintypes.BOOL
     except Exception as exc:
         if logger is not None:
             logger(f"dxva2 prototypes failed: {exc!r}")
+
+
+def open_physical_monitor(dxva2, hmon):
+    """Open the single physical monitor behind an HMONITOR.
+
+    Returns the DXVA2 handle (owned by the caller, must be passed to
+    ``DestroyPhysicalMonitor``) or ``None`` when the display has no
+    controllable physical monitor.
+    """
+    if dxva2 is None or not hmon:
+        return None
+    try:
+        count = wintypes.DWORD(0)
+        if not dxva2.GetNumberOfPhysicalMonitorsFromHMONITOR(
+                wintypes.HMONITOR(hmon), ctypes.byref(count)):
+            return None
+        if count.value != 1:
+            return None
+        monitors = (PHYSICAL_MONITOR * 1)()
+        if not dxva2.GetPhysicalMonitorsFromHMONITOR(
+                wintypes.HMONITOR(hmon), 1, monitors):
+            return None
+        return monitors[0].handle
+    except Exception:
+        return None
 
 
 class Win32GammaApi:

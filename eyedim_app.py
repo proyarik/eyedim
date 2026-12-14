@@ -103,6 +103,12 @@ from eyedim_core import (
 )
 from eyedim_brightness import (BrightnessWorker, VcpWriter,
                                advance_brightness, restore_brightness)
+from eyedim_ddc import (
+    Win32InputApi,
+    label_for,
+    short_label,
+    switch_input,
+)
 from eyedim_dimming import DimController
 from eyedim_gamma import apply_gamma_pairs
 from eyedim_winapi import (
@@ -185,8 +191,8 @@ from eyedim_ui.labels import (
     target_subtitle as _target_subtitle_impl,
 )
 from eyedim_ui.layout import (
-    box_key_at,
     mini_map_boxes,
+    mini_map_target,
     monitor_position_text,
     order_panel_rects,
     popup_position,
@@ -341,7 +347,7 @@ try:
 except Exception:
     pass
 
-APP_VERSION = "v2.3.19"
+APP_VERSION = "v2.4.1"
 DONATE_URL = "https://your-donation-link.com"
 PROJECT_URL = "https://proyarik.github.io/eyedim/"
 
@@ -475,7 +481,8 @@ DEFAULT_ACCENT = "#d98a12"
 SUN_COLOR = "#f2a93b"
 MOON_COLOR = THEMES["light"]["moon"]
 POPUP_W, POPUP_H = 316, 138
-HEADER_H = 46
+HEADER_H = 60
+ERROR_COLOR = "#d9534f"
 COLOR_HISTORY_MAX = 7
 
 LANG = "en"
@@ -491,6 +498,17 @@ TRANSLATIONS = {
         "menu_theme_light": "Theme: Dark → Light",
         "menu_reset_dim": "Reset dimming",
         "menu_exit": "Exit",
+        "input_panel_title": "Input source · Display {}",
+        "input_switching": "Switching…",
+        "input_switched": "Input switched: {}",
+        "input_not_switched": "The monitor did not switch input",
+        "input_no_reply": "No reply from the monitor. If the screen stays dark, press the input button on the monitor.",
+        "input_write_failed": "Could not send the input command. Check that DDC/CI is enabled in the monitor menu.",
+        "input_rollback_ok": "No signal — reverted to {}",
+        "input_rollback_failed": "Could not revert to {} — use the input button on the monitor",
+        "input_unsupported": "This display does not support input switching",
+        "input_hint": "Right-click to change input",
+        "input_port": "Input",
         "dim": "Dim",
         "target_all": "All displays",
         "target_all_sub": "same settings for all",
@@ -540,6 +558,17 @@ TRANSLATIONS = {
         "menu_theme_light": "Тема: Тёмная → Светлая",
         "menu_reset_dim": "Сбросить затемнение",
         "menu_exit": "Выход",
+        "input_panel_title": "Источник сигнала · Монитор {}",
+        "input_switching": "Переключение…",
+        "input_switched": "Вход переключён: {}",
+        "input_not_switched": "Монитор не переключил вход",
+        "input_no_reply": "Монитор не ответил. Если экран остался тёмным, переключите вход кнопкой на мониторе.",
+        "input_write_failed": "Не удалось отправить команду. Проверьте, что DDC/CI включён в меню монитора.",
+        "input_rollback_ok": "Сигнала нет — возвращено: {}",
+        "input_rollback_failed": "Не удалось вернуть {} — переключите вход кнопкой на мониторе",
+        "input_unsupported": "Этот монитор не поддерживает переключение входов",
+        "input_hint": "ПКМ — сменить вход",
+        "input_port": "Вход",
         "dim": "Затемнение",
         "mode_user": "Режим: Пользователь",
         "mode_default": "Режим: По умолчанию",
@@ -1435,6 +1464,7 @@ def refresh_monitors():
             meta_by_key = {m["key"]: m for m in new}
             new_state_monitors = {}
             for key, rm in outcome.monitors.items():
+                old = state.monitors.get(key)
                 if rm.online:
                     meta = meta_by_key.get(key, {})
                     ms = MonitorState.from_entry(
@@ -1443,11 +1473,12 @@ def refresh_monitors():
                         dim=rm.dim,
                         original=rm.original,
                         last_applied=last_applied_brightness.get(key),
+                        input_source=(old.input_source
+                                      if old is not None else None),
                         order=len(new_state_monitors),
                         online=True,
                     )
                 else:
-                    old = state.monitors.get(key)
                     if old is None:
                         ms = MonitorState.from_entry(
                             {"key": key},
@@ -1489,6 +1520,7 @@ def refresh_monitors():
         ui_call(update_popup_labels_and_sliders)
     ui_call(update_tray_icon)
     brightness_worker_ref.request(force=True)
+    _schedule_input_read(delay=0.5)
 
 def reapply_all():
     if _shutting_down.is_set():
@@ -2115,16 +2147,33 @@ def _make_slider(parent, **kwargs):
         **kwargs,
     )
 
-MINI_W, MINI_H = 84, 40
+MINI_W, MINI_H = 84, 54
 mini_map_canvas_ref = None
+popup_head_ref = None
 target_name_ref = None
 target_sub_ref = None
 all_link_ref = None
 _mini_hover_key = None
 _mini_hit_boxes = []
+_mini_chip_boxes = []
+_mini_chip_hover_key = None
+_mini_tip_job = None
+_mini_tip_key = None
 _link_hover = False
 _monitor_outline_wins = []
 _monitor_outline_key = None
+input_api = Win32InputApi(_dxva2) if _dxva2 is not None else None
+_input_read_busy = threading.Event()
+_input_switch_busy = threading.Event()
+_input_switch_seq = 0
+_input_switch_key = None
+INPUT_SWITCH_TIMEOUT = 5.0
+_last_input_read_at = 0.0
+_input_panel_key = None
+_input_panel_ref = None
+_input_panel_chips = []
+_input_panel_status = None
+_input_panel_busy = False
 
 def _monitor_position_text(m):
     return monitor_position_text(m, MONITORS, t)
@@ -2346,35 +2395,295 @@ def _show_monitor_outline(m):
         except Exception:
             pass
 
-def _map_key_under(event):
-    return box_key_at(_mini_hit_boxes, event.x, event.y)
+def _map_hit(event):
+    return mini_map_target(_mini_hit_boxes, _mini_chip_boxes, event.x, event.y)
 
 def _on_map_motion(event):
-    global _mini_hover_key
-    key = _map_key_under(event)
+    global _mini_hover_key, _mini_chip_hover_key
+    hit = _map_hit(event)
+    key = hit[1] if hit else None
+    chip_key = key if (hit is not None and hit[0] == "chip") else None
     if key and key not in MONITOR_BY_KEY:
         _draw_mini_map()
-        key = _map_key_under(event)
-    if key != _mini_hover_key:
+        hit = _map_hit(event)
+        key = hit[1] if hit else None
+        chip_key = key if (hit is not None and hit[0] == "chip") else None
+    if key != _mini_hover_key or chip_key != _mini_chip_hover_key:
         _mini_hover_key = key
+        _mini_chip_hover_key = chip_key
         _draw_mini_map()
     if key:
         _show_monitor_outline(MONITOR_BY_KEY.get(key))
     else:
         _hide_monitor_outline()
+    if key and not _mini_chip_boxes:
+        _schedule_mini_tooltip(key, event)
+    else:
+        _cancel_mini_tooltip()
 
 def _on_map_leave(event):
-    global _mini_hover_key
-    if _mini_hover_key is not None:
+    global _mini_hover_key, _mini_chip_hover_key
+    if _mini_hover_key is not None or _mini_chip_hover_key is not None:
         _mini_hover_key = None
+        _mini_chip_hover_key = None
         _draw_mini_map()
     _hide_monitor_outline()
+    _cancel_mini_tooltip()
 
 def _on_map_click(event):
-    key = _map_key_under(event)
-    if not key:
+    hit = _map_hit(event)
+    if not hit:
+        return
+    kind, key = hit
+    if kind == "chip":
+        _open_input_panel(key)
         return
     _set_target("all" if key == state.target else key)
+
+def _on_map_right_click(event):
+    hit = _map_hit(event)
+    if hit:
+        _open_input_panel(hit[1])
+    return "break"
+
+def _cancel_mini_tooltip():
+    global _mini_tip_job, _mini_tip_key
+    if _mini_tip_job is not None:
+        try:
+            root_window.after_cancel(_mini_tip_job)
+        except Exception:
+            pass
+        _mini_tip_job = None
+    _mini_tip_key = None
+    _hide_tooltip()
+
+def _schedule_mini_tooltip(key, event):
+    global _mini_tip_job, _mini_tip_key
+    if _mini_tip_job is not None:
+        if _mini_tip_key == key:
+            return
+        _cancel_mini_tooltip()
+    _mini_tip_key = key
+    x_root, y_root = event.x_root, event.y_root
+    _mini_tip_job = root_window.after(
+        600, lambda: _show_tooltip(_mini_tooltip_text(key), x_root, y_root))
+
+def _mini_tooltip_text(key):
+    monitor = state.monitors.get(key)
+    code = monitor.input_source if monitor is not None else None
+    iface = monitor.iface if monitor is not None else ""
+    label = label_for(code, iface) or short_label(code, iface)
+    return f"{t('input_port')}: {label} · {t('input_hint')}"
+
+def _open_input_panel(key):
+    monitor = state.monitors.get(key)
+    meta = MONITOR_BY_KEY.get(key) or {}
+    if monitor is None or not monitor.online:
+        return
+    if _input_switch_busy.is_set():
+        return
+    if input_api is None or not meta.get("hmon"):
+        return
+    _popup_impl.show_input_panel(_popup_app, key)
+
+def _close_input_panel():
+    _popup_impl.close_input_panel(_popup_app)
+
+def _input_panel_choose(code):
+    key = _input_panel_key
+    if key is None:
+        return
+    switch_monitor_input(key, code)
+
+def switch_monitor_input(key, code):
+    global _input_switch_key, _input_switch_seq
+    if input_api is None or _input_switch_busy.is_set():
+        return
+    meta = MONITOR_BY_KEY.get(key) or {}
+    hmon = meta.get("hmon")
+    if not hmon:
+        return
+    _input_switch_seq += 1
+    _input_switch_key = key
+    _input_switch_busy.set()
+    try:
+        _popup_impl.input_panel_set_busy(_popup_app, True)
+    except Exception:
+        pass
+    threading.Thread(target=_input_switch_worker,
+                     args=(key, int(code), hmon), daemon=True).start()
+
+def _input_switch_worker(key, code, hmon):
+    global _input_switch_key
+    meta = MONITOR_BY_KEY.get(key) or {}
+    iface = meta.get("iface", "")
+    try:
+        previous = None
+        try:
+            with _display_io_lock:
+                previous = input_api.read_input(hmon)
+        except Exception:
+            previous = None
+        if previous is None:
+            with _monitor_lock:
+                monitor = state.monitors.get(key)
+                previous = monitor.input_source if monitor is not None else None
+        result = switch_input(
+            input_api, hmon, code, previous=previous,
+            timeout=INPUT_SWITCH_TIMEOUT,
+            lock=_display_io_lock,
+            signal_ok=lambda: _input_signal_ok(meta.get("device")))
+        if result.status == "confirmed":
+            with _monitor_lock:
+                monitor = state.monitors.get(key)
+                if monitor is not None:
+                    observed = result.observed
+                    monitor.input_source = (observed if observed is not None
+                                            else code)
+            schedule_save()
+            _kick_brightness_after_switch()
+            ui_call(_redraw_header_icons)
+            label = _port_label(result.observed if result.observed is not None
+                                else code, iface)
+            ui_call(lambda: _popup_impl.input_panel_show_success(
+                _popup_app, label))
+        elif result.status == "rolled-back":
+            with _monitor_lock:
+                monitor = state.monitors.get(key)
+                if monitor is not None:
+                    monitor.input_source = result.previous
+            schedule_save()
+            _kick_brightness_after_switch()
+            ui_call(_redraw_header_icons)
+            label = _port_label(result.previous, iface)
+            message = t("input_rollback_ok").format(label)
+            ui_call(lambda m=message: _popup_impl.input_panel_show_error(
+                _popup_app, m))
+        elif result.status == "rollback-failed":
+            with _monitor_lock:
+                monitor = state.monitors.get(key)
+                if monitor is not None:
+                    monitor.input_source = result.observed
+            schedule_save()
+            _kick_brightness_after_switch()
+            ui_call(_redraw_header_icons)
+            label = _port_label(result.previous, iface)
+            message = t("input_rollback_failed").format(label)
+            ui_call(lambda m=message: _popup_impl.input_panel_show_error(
+                _popup_app, m))
+        elif result.status == "other":
+            with _monitor_lock:
+                monitor = state.monitors.get(key)
+                if monitor is not None and result.observed is not None:
+                    monitor.input_source = result.observed
+            schedule_save()
+            ui_call(_redraw_header_icons)
+            message = t("input_not_switched")
+            ui_call(lambda m=message: _popup_impl.input_panel_show_error(
+                _popup_app, m))
+        else:
+            message = {"no-reply": t("input_no_reply")}.get(
+                result.status, t("input_write_failed"))
+            ui_call(lambda m=message: _popup_impl.input_panel_show_error(
+                _popup_app, m))
+    except Exception as exc:
+        _tray_debug(f"input switch failed: {exc!r}")
+    finally:
+        _input_switch_busy.clear()
+        _input_switch_key = None
+        try:
+            _popup_impl.input_panel_set_busy(_popup_app, False)
+        except Exception:
+            pass
+    _monitors_dirty.set()
+    schedule_reapply((3.0,))
+    _schedule_input_read(delay=4.0)
+
+
+def _port_label(code, iface=""):
+    return label_for(code, iface) or short_label(code, iface)
+
+
+def _kick_brightness_after_switch():
+    try:
+        brightness_worker_ref.request(force=True)
+    except Exception:
+        pass
+
+
+def _input_signal_ok(device):
+    """Best-effort: is the monitor still attached to the desktop?
+
+    Monitors that keep HPD/DDC alive on the inactive input (e.g. iiyama)
+    always look attached, so this only catches link drops.
+    """
+    if not device:
+        return True
+    try:
+        dev = win32api.EnumDisplayDevices(device, 0, 0)
+        return bool(dev.StateFlags & 0x1)
+    except Exception:
+        return False
+
+def _read_monitor_inputs():
+    global _last_input_read_at
+    if input_api is None:
+        return
+    with _monitor_lock:
+        seq = _input_switch_seq
+        jobs = []
+        for key, monitor in state.monitors.items():
+            if not monitor.online:
+                continue
+            meta = MONITOR_BY_KEY.get(key) or {}
+            hmon = meta.get("hmon")
+            if hmon:
+                jobs.append((key, hmon))
+    changed = False
+    for key, hmon in jobs:
+        try:
+            with _display_io_lock:
+                code = input_api.read_input(hmon)
+        except Exception:
+            code = None
+        if code is None:
+            continue
+        with _monitor_lock:
+            if _input_switch_busy.is_set() or seq != _input_switch_seq:
+                # A switch started while this read was in flight; its
+                # read-back is authoritative, so drop the stale value.
+                continue
+            monitor = state.monitors.get(key)
+            if monitor is not None and monitor.input_source != code:
+                monitor.input_source = code
+                changed = True
+    _last_input_read_at = time.monotonic()
+    if changed:
+        schedule_save()
+        ui_call(_redraw_header_icons)
+
+def _schedule_input_read(delay=0.0, min_interval=0.0):
+    if input_api is None:
+        return
+    if _input_switch_busy.is_set():
+        return
+    if min_interval and time.monotonic() - _last_input_read_at < min_interval:
+        return
+    if _input_read_busy.is_set():
+        return
+    _input_read_busy.set()
+
+    def run():
+        try:
+            if delay > 0:
+                time.sleep(delay)
+            _read_monitor_inputs()
+        except Exception as exc:
+            _tray_debug(f"input read failed: {exc!r}")
+        finally:
+            _input_read_busy.clear()
+
+    threading.Thread(target=run, daemon=True).start()
 
 def _redraw_header_icons():
     _draw_all_link()
@@ -3099,6 +3408,7 @@ def main():
     start_display_watcher()
     save_config()
     ui_call(_rebuild_dim_overlays)
+    _schedule_input_read()
 
     if "--show" in sys.argv:
         def _show_startup_popup():

@@ -37,6 +37,17 @@ class TestBrightnessValidation(unittest.TestCase):
         self.assertEqual(core.clamp_percent(None, 7), 7)
 
 
+class TestInputCodeValidation(unittest.TestCase):
+    def test_valid_range(self):
+        self.assertEqual(core.valid_input_code(0), 0)
+        self.assertEqual(core.valid_input_code(15), 15)
+        self.assertEqual(core.valid_input_code(255), 255)
+
+    def test_rejects_out_of_range_and_wrong_types(self):
+        for value in (-1, 256, True, False, "15", None, 1.5):
+            self.assertIsNone(core.valid_input_code(value), value)
+
+
 class TestGammaTargets(unittest.TestCase):
     # [brightness, night_light, contrast]
     MONITORS = {"m1": [70, 70, 60], "m2": [20, 20, 40]}
